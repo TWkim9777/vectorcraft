@@ -1,0 +1,1330 @@
+﻿
+
+================ FILE: crates/doc/src/node.rs ================
+//! Document nodes.
+
+use std::sync::Arc;
+
+use craft_geom::corners::cut_corners;
+use craft_geom::shapes::{self, CornerKind};
+use craft_geom::{Affine, BezPath, FillRule, PathData, Point, Rect, Shape};
+use serde::{Deserialize, Serialize};
+use vectorcraft_color::{BlendMode, Color, Paint};
+
+use crate::appearance::Appearance;
+use crate::live::{BlendSpec, EnvelopeKind, GradientMesh, Outliner};
+use crate::pattern::RepeatSpec;
+use crate::symbols::{SYMBOL_SQUARE, SymbolBoxes};
+use crate::text::TextObject;
+
+mod attributes;
+mod changed;
+mod clip;
+mod extras;
+mod ids;
+mod kind;
+mod live_shape;
+mod opacity;
+mod ops;
+mod wire;
+
+pub(crate) use ops::presized_bezpath;
+
+pub use attributes::{
+    ForeignAttribute, ImageMap, MAX_SVG_SCRIPTS, MAX_TAG_TEXT, MAX_TAGS, ObjectAttributes, ObjectTag, SVG_EVENTS, attribute_copies,
+};
+#[cfg(test)]
+pub(crate) use changed::COUNTERPART_LOOKUPS;
+pub use changed::changed_nodes;
+pub use clip::{ClipPaint, Intersector, Uniter};
+pub use extras::{Extras, ExtrasMut, NodeExtras};
+pub use ids::{LAYER_COLORS, LayerColor, NodeId};
+pub use kind::{ImageObject, MAX_BUFFERED_VALUES, NodeKind, with_buffered_value_budget};
+pub(crate) use kind::{TaggedKind, deserialize_tagged_kind};
+pub use live_shape::{LiveShape, Scaling};
+pub use opacity::{Knockout, OpacityMask, whiten};
+pub use ops::{flattens, keeps_gradient_fit};
+pub(crate) use ops::{held_guides, map_held, strip_held};
+use wire::NodeWire;
+pub(crate) use wire::counted_list;
+pub(crate) use wire::with_separate_node_budget;
+pub use wire::{MAX_READ_NODES, with_node_budget};
+
+fn yes() -> bool {
+    true
+}
+fn one() -> f32 {
+    1.0
+}
+
+/// One object in the tree. Children are `Arc`s so documents share structure between undo states.
+///
+/// What most objects have is kept inline; what few have is in [`NodeExtras`], allocated only for
+/// the objects that have any of it: every undo step of an edit copies the nodes it changed, so a
+/// small node is a cheap step. Files keep the flat field list either way: a node is written field
+/// by field from where each lives, and read through a flat `NodeWire`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(from = "NodeWire")]
+pub struct Node {
+    pub id: NodeId,
+    pub name: Option<String>,
+    pub visible: bool,
+    pub locked: bool,
+    pub opacity: f32,
+    pub blend: BlendMode,
+    pub isolate: bool,
+    /// Knockout Group: whether a container's children knock each other out (see [`Knockout`]).
+    pub knockout: Knockout,
+    /// Opacity & Mask Define Knockout Shape: inside a knockout group, this object's opacity and
+    /// opacity mask scale how much of the objects below it in the group it knocks out.
+    pub knockout_shape: bool,
+    pub appearance: crate::Shared<Appearance>,
+    pub kind: NodeKind,
+    /// The angle of the object's own axes, counter-clockwise degrees (0: square to the page): its
+    /// bounding box and handles stand at this angle. Transforms turn it with the object (see
+    /// [`crate::orient`]); Reset Bounding Box sets it back to 0.
+    pub bbox_angle: f64,
+    /// The rarely set parts, read with [`Node::extras`] and changed with [`Node::extras_mut`]
+    /// (public so that `Node { opacity: 1.0, ..node }` works).
+    pub extras: Extras,
+}
+
+#[cfg(test)]
+mod tests;
+
+
+================ FILE: crates/doc/src/text.rs ================
+//! Text objects (model only; layout and glyph outlines live in `vectorcraft-text`).
+
+use craft_geom::{Affine, PathData, Point, Rect, Vec2};
+use serde::{Deserialize, Serialize};
+use vectorcraft_color::{Color, Paint};
+
+use crate::appearance::{Appearance, AppearanceItem, Dash, FillLayer, LineCap, LineJoin, StrokeAlign, StrokeLayer};
+
+mod area;
+mod attr_ranges;
+mod char_style;
+mod composite;
+mod file_fonts;
+mod fragment;
+mod kinsoku_set;
+mod object;
+mod para_style;
+mod runs;
+mod tabs_lists;
+mod wrap;
+
+pub use area::{AreaFit, AreaOptions, PathAlign, PathEffect, TextFlow, TextWrap, VerticalAlign, WrapShape};
+pub use attr_ranges::{
+    AttrRangeError, CHAR_MITER_LIMIT, CHAR_ROTATION, CHAR_SCALE, CHAR_SPACING, FONT_SIZE, LEADING, MAX_BASELINE_SHIFT, MAX_PARA_DISTANCE,
+};
+use char_style::yes;
+pub use char_style::{
+    CharAlign, CharPosition, CharStyle, Digits, FontHeightReference, GlyphChoice, GlyphForm, MAX_AKI, MAX_DIACRITIC_POSITION, MAX_TSUME,
+    MAX_WARICHU_GAP, ScriptMetrics, WARICHU_LINES, WARICHU_SCALE, WarichuAlign,
+};
+pub use composite::{
+    COMPOSITE_BASELINE, COMPOSITE_FONTS_MAX, COMPOSITE_NAME_MAX, COMPOSITE_SCALE, COMPOSITE_SIZE, CUSTOM_CHARS_MAX, CUSTOM_SETS_MAX, CharClass,
+    CompositeClass, CompositeClasses, CompositeFont, CompositePart, CompositeParts, CustomCharSet,
+};
+pub use file_fonts::{FILE_FONT_MIME, FileFont, FileFontFace, FileFonts, MAX_FILE_FONTS, text_hash};
+pub use fragment::TypeFragment;
+pub(crate) use kinsoku_set::read_sets as read_kinsoku_sets;
+pub use kinsoku_set::{KINSOKU_BUILT_IN, KINSOKU_CATEGORY_MAX, KINSOKU_NAME_MAX, KINSOKU_SEQUENCE, KINSOKU_SETS_MAX, KinsokuSet};
+pub use para_style::{
+    Burasagari, Composer, FirstBaseline, HyphenationOptions, JustificationOptions, Justify, Kashida, Kinsoku, KinsokuShoriType, LeadingModel,
+    Mojikumi, ParaDirection, ParaStyle, SingleWordJustify,
+};
+pub use runs::PATH_LEAD_MAX;
+pub use runs::{INLINE_CHAR, INLINE_MAX_SCALE, InlineArt, RubyAlign, RubyPosition, RubySpan, TextKind, TextRun, TextStyleDef, TypeAntiAlias};
+pub use tabs_lists::{
+    Bullet, DEFAULT_TAB_INTERVAL, LIST_HANGING_INDENT, LIST_LEVEL_INDENT, LIST_LEVELS, ListAlign, ListCounts, MAX_LIST_START, NumberStyle, ParaList,
+    TabAlign, TabStop,
+};
+pub use wrap::{
+    changed_wrap_copy_units, resolve_symbol_wrap, resolve_wrap, resolve_wrap_bounded, same_wrap_inputs, symbol_wrap_copy_units, wrap_copy_units,
+    wrap_outline, wrap_source_objects, wrap_sources, wrap_work,
+};
+
+/// A text object. `runs` split into paragraphs at `\n`.
+///
+/// Paragraph attributes: `para` is paragraph 0's (and, while `paras` is empty, every
+/// paragraph's). Invariant (kept by [`TextObject::normalize_paras`]): `paras` is either empty ??
+/// every paragraph uses `para` ??or holds one style per paragraph with `paras[0] == para` and at
+/// least two different styles. Readers that only know `para` see the first paragraph's style.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextObject {
+    /// Top-to-bottom, right-to-left writing. Defaults to horizontal for old documents.
+    #[serde(default, skip_serializing_if = "crate::skip::is_default")]
+    pub vertical: bool,
+    pub kind: TextKind,
+    /// Maps text space (origin = first baseline start for point type) to the document.
+    pub xf: Affine,
+    pub runs: Vec<TextRun>,
+    /// Ruby (furigana / phonetic guide) over byte ranges of the plain text; empty = none. Kept on
+    /// the object, so the runs (and their styles) stay the text itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ruby: Vec<RubySpan>,
+    #[serde(default = "ParaStyle::omitted")]
+    pub para: ParaStyle,
+    /// Per-paragraph attributes (see the type's docs); empty = every paragraph uses `para`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paras: Vec<ParaStyle>,
+    /// Threaded text: the first paragraph continues from the frame before this one in its thread,
+    /// so its first line here has no first-line indent and no list marker. The engine sets it for
+    /// every frame of a thread when the story flows through them and when a file opens, and clears
+    /// it on a frame that leaves its thread and on a copy. Not saved.
+    #[serde(skip)]
+    pub first_para_continues: bool,
+    /// Threaded text whose first paragraph continues ([`TextObject::first_para_continues`]): the
+    /// last character of that paragraph in the frames before that a repeat mark could stand for
+    /// (Kurikaeshi Moji Shori), or None. The engine sets it with `first_para_continues`; layout
+    /// reads it only while `first_para_continues` is on. Not saved.
+    #[serde(skip)]
+    pub first_para_lead: Option<char>,
+    /// Area Type Options (area type only).
+    #[serde(default, skip_serializing_if = "crate::skip::is_default")]
+    pub area: AreaOptions,
+    /// Type on a Path effect (type on a path only).
+    #[serde(default, rename = "pathEffect", skip_serializing_if = "crate::skip::is_default")]
+    pub path_effect: PathEffect,
+    /// Type on a Path Options ??Align to Path (type on a path only).
+    #[serde(default, rename = "pathAlign", skip_serializing_if = "crate::skip::is_default")]
+    pub path_align: PathAlign,
+    /// Type on a Path Options ??Spacing in points (type on a path only): glyphs are spaced as if
+    /// set this far above the path, which closes them up round the outside of a curve and opens
+    /// them up round the inside.
+    #[serde(default, rename = "pathSpacing", skip_serializing_if = "crate::skip::is_default")]
+    pub path_spacing: f64,
+    /// Type ??Dynamic Text. On type on a path, the layout scales the text by one factor so it
+    /// fills the span between its start and end brackets, and fits it again after each edit; the
+    /// stored sizes keep their proportions, and the layout's `fit_scale` is the factor drawn. On
+    /// area type it is Block: after each edit the engine sets each line as typed to the frame's
+    /// width by its font size and writes the sizes into the characters, with the gaps of
+    /// [`AreaOptions::word_gap`] and [`AreaOptions::line_gap`]. Point type does not use it. Off for
+    /// new type and for documents from before it, and saved only when on.
+    #[serde(default, rename = "dynamicText", skip_serializing_if = "crate::skip::is_default")]
+    pub dynamic_text: bool,
+    /// Wrap objects above this area type, resolved by the engine after each edit (text space).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrap: Vec<WrapShape>,
+    /// Type ??Optical Margin Alignment: in every paragraph, Latin punctuation and the slanted
+    /// sides of letters such as A and W at a line's start or end hang outside the margin there
+    /// (point and area type, and type on a path at its brackets; see the layout's `optical_hangs`).
+    /// Off for new type and for documents from before it, and saved only when on.
+    #[serde(default, rename = "opticalMarginAlignment", skip_serializing_if = "crate::skip::is_default")]
+    pub optical_margin: bool,
+    /// Character panel ??Anti-aliasing Method: how the type's edges are drawn as pixels. Each
+    /// frame of a thread keeps its own method. Sharp for new type and for documents from before it,
+    /// and saved only when it is another method.
+    #[serde(default, rename = "antiAlias", skip_serializing_if = "crate::skip::is_default")]
+    pub anti_alias: TypeAntiAlias,
+    /// Character panel menu ??System Layout, copied from the document: when on, each character
+    /// that takes space advances by a whole number of points. Off by default, and saved only when
+    /// on. The document setting is [`crate::DocSetup::system_layout`].
+    #[serde(default, rename = "systemLayout", skip_serializing_if = "crate::skip::is_default")]
+    pub system_layout: bool,
+    /// Character panel menu ??Fractional Widths: spacing between characters uses fractions of a
+    /// point. On for new type and for documents from before it, and saved only when off. Off, each
+    /// character that takes any space advances by a whole number of points, at least one, so small
+    /// type does not run together. The setting is the whole type object, not a range of characters.
+    /// <https://helpx.adobe.com/illustrator/desktop/design-with-text/edit-format-text/turn-fractional-character-widths-off-or-on.html>
+    #[serde(default = "yes", rename = "fractionalWidths", skip_serializing_if = "crate::skip::is_true")]
+    pub fractional_widths: bool,
+    /// Threaded text: the numbered list paragraphs the story's earlier frames count before this
+    /// frame's first paragraph ([`ParaList::next_marker`]), so one count runs through the story.
+    /// The engine sets it whenever it re-flows a thread. Type that is not threaded has 0, and the
+    /// file saves the count only when it is not 0.
+    #[serde(default, rename = "listCount", skip_serializing_if = "crate::skip::is_default")]
+    pub list_count: u32,
+    /// The fonts the file this type came from carried for fonts that aren't available here,
+    /// which draw it until its text is edited ([`FileFonts`]); `None` for other type.
+    #[serde(default, rename = "fileFonts", skip_serializing_if = "Option::is_none")]
+    pub file_fonts: Option<Box<FileFonts>>,
+    /// Threaded text: as [`Self::list_count`], the counts the earlier frames carry into this frame
+    /// at list levels 2 on, level 2 first ([`ListCounts::from_parts`]). Empty when they are all 0,
+    /// and the file saves them only when not empty. A file's longer list opens with the first 8.
+    #[serde(default, rename = "listLevelCounts", skip_serializing_if = "Vec::is_empty", deserialize_with = "tabs_lists::read_level_counts")]
+    pub list_level_counts: Vec<u32>,
+    /// The type path's own fills and strokes (area type's frame, type on a path's path), in
+    /// document space like other art: they paint behind the characters. Direct Selection and Group
+    /// Selection select the type path ([`crate::Selection::type_paths`]), and the fill and stroke
+    /// commands then paint it. Point type has no type path, so it ignores this
+    /// ([`Self::type_path_appearance`]). `None` for new type and for documents from before it, and
+    /// saved only when set.
+    /// <https://help.adobe.com/archive/en_US/illustrator/cs3/illustrator_cs3_help.pdf#page=312>
+    #[serde(default, rename = "typePath", skip_serializing_if = "Option::is_none")]
+    pub type_path_paint: Option<Box<Appearance>>,
+    /// Cached layout bounds in text space, filled in by the layout engine (not serialized).
+    #[serde(skip)]
+    pub cached_bounds: Option<Rect>,
+    /// Cached baselines in text space, start to end, one per line that holds characters (a
+    /// vertical column's centre line), filled in with `cached_bounds` (not serialized).
+    #[serde(skip)]
+    pub cached_baselines: Vec<(Point, Point)>,
+    /// Cached ink of the glyphs in text space, underline and strikethrough bars included
+    /// (`vectorcraft_effects::preview::laid_out_ink`, `None` when nothing draws),
+    /// with the `cached_bounds` it was measured with: filled in with `cached_bounds` by the engine's
+    /// text edits, and stale once `cached_bounds` differs ([`Self::ink`]). Not serialized.
+    #[serde(skip)]
+    pub cached_ink: Option<(Rect, Option<Rect>)>,
+}
+
+/// Conversion from stored character attributes to document-space type controls.
+/// Point size follows the transformed em-height axis; horizontal scale is the ratio of
+/// the two transformed em axes. Rotation, reflection and shear remain in the affine.
+
+
+================ FILE: crates/doc/src/text/char_style.rs ================
+use super::para_style::ParaDirection;
+use super::{Appearance, AppearanceItem, Color, Dash, Deserialize, FillLayer, LineCap, LineJoin, Paint, Serialize, StrokeAlign, StrokeLayer};
+
+/// Character attributes (the Character panel).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CharStyle {
+    pub font_family: String,
+    #[serde(default = "regular")]
+    pub font_style: String,
+    /// Internal layout selection from a validated file-font binding, never read from a file.
+    #[serde(skip)]
+    pub file_font_id: Option<u32>,
+    /// Which installed version of the font (its version string) when several versions of the
+    /// family and style are installed and the text was set in one the family and style alone
+    /// wouldn't pick (an imported file's type matched to it); None = the one they pick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_version: Option<String>,
+    /// Variation axis settings of a variable font (Character panel ??Variable Font), by axis tag
+    /// (`wght`, `wdth`), in the axis's own units. They replace the named instance's setting of
+    /// each axis they name; the other axes keep the style's settings. Empty: the style as it is.
+    #[serde(default, rename = "fontAxes", skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub font_axes: std::collections::BTreeMap<String, f64>,
+    /// Size in points.
+    pub size: f64,
+    /// Leading in points; None = Auto (120% of size).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leading: Option<f64>,
+    /// Tracking in 1/1000 em; in horizontal type, of the em as [`Self::h_scale`] draws it.
+    #[serde(default)]
+    pub tracking: f64,
+    /// Manual pair spacing in 1/1000 em, as [`Self::tracking`]; None uses the automatic mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kerning: Option<f64>,
+    /// Space before the character in 1/1000 em, as [`Self::kerning`], when it starts a line by
+    /// itself: the first character of the text, of a paragraph, or after a forced line break. The
+    /// Type tool's caret before such a character kerns with it (#5111), since there is no character
+    /// before it whose [`Self::kerning`] could space it. Elsewhere it has no effect.
+    #[serde(default, rename = "kerningBefore", skip_serializing_if = "crate::skip::is_default")]
+    pub kerning_before: f64,
+    /// Insert Aki Left (Character panel, East Asian options): space added before the character in
+    /// reading order, in 1/1000 em as [`Self::tracking`], 0 to 1000. Before is on the left in
+    /// left-to-right type, on the right in right-to-left type and above in vertical type. A
+    /// cluster takes the value of its first character, and full justification leaves it as it is.
+    /// <https://helpx.adobe.com/illustrator/using/formatting-asian-characters.html>
+    #[serde(default, rename = "akiLeft", skip_serializing_if = "crate::skip::is_default")]
+    pub aki_left: f64,
+    /// Insert Aki Right: space added after the character in reading order, as [`Self::aki_left`].
+    #[serde(default, rename = "akiRight", skip_serializing_if = "crate::skip::is_default")]
+    pub aki_right: f64,
+    /// Tsume (Character panel, East Asian options): the percentage of the blank space on each side
+    /// of the character's ink, inside its own width, that is taken away, 0 to [`MAX_TSUME`]. 50
+    /// halves that space and 100 sets the ink edge to edge; the glyph itself is not scaled. A
+    /// cluster takes the value of its first character. Tracking, kerning and Insert Aki are added
+    /// after it. In vertical type an upright character is measured above and below its ink, inside
+    /// its cell down the column.
+    /// <https://helpx.adobe.com/illustrator/using/formatting-asian-characters.html>
+    /// <https://helpx.adobe.com/illustrator/desktop/design-with-text/edit-format-text/format-east-asian-characters-in-vertical-text.html>
+    #[serde(default, skip_serializing_if = "crate::skip::is_default")]
+    pub tsume: f64,
+    /// Use glyph shapes for automatic pair spacing; false uses font metrics.
+    #[serde(default, rename = "opticalKerning", skip_serializing_if = "crate::skip::is_default")]
+    pub optical_kerning: bool,
+    #[serde(default)]
+    pub baseline_shift: f64,
+    #[serde(default = "hundred")]
+    pub h_scale: f64,
+    #[serde(default = "hundred")]
+    pub v_scale: f64,
+    #[serde(default)]
+    pub rotation: f64,
+    pub fill: Paint,
+    /// Transient source inks of a stained character fill; never serialized.
+    #[serde(skip)]
+    pub fill_source_inks: crate::PaintSources,
+    /// Transient source inks of a stained character stroke; never serialized.
+    #[serde(skip)]
+    pub stroke_source_inks: crate::PaintSources,
+    #[serde(default)]
+    pub stroke: Paint,
+    #[serde(default)]
+    pub stroke_width: f64,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub strikethrough: bool,
+    #[serde(default)]
+    pub all_caps: bool,
+    /// OpenType features that differ from the defaults (OpenType panel), as tags: `"dlig"` turns
+    /// a feature on, `"-liga"` off, and `"salt=2"` turns a feature with alternates on at the font's
+    /// alternate number 2 (the value the shaper gets; a plain `"salt"` is value 1). Runs that
+    /// differ only in this list are shaped together, each with its own features.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
+    /// Character style (Character Styles panel) these attributes come from; None = Normal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_name: Option<String>,
+    /// Overprint Fill / Overprint Stroke of these characters (see [`crate::FillLayer::overprint`]).
+    #[serde(default, skip_serializing_if = "crate::skip::is_default")]
+    pub overprint_fill: bool,
+    #[serde(default, skip_serializing_if = "crate::skip::is_default")]
+    pub overprint_stroke: bool,
+    /// Cap, join, miter limit and dashes of the character stroke (Stroke panel, with type
+    /// selected); defaults as for object strokes.
+    #[serde(default, skip_serializing_if = "crate::skip::is_default")]
+    pub stroke_cap: LineCap,
+    #[serde(default, skip_serializing_if = "crate::skip::is_default")]
+    pub stroke_join: LineJoin,
+    #[serde(default = "ten", skip_serializing_if = "is_ten")]
+    pub stroke_miter_limit: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_dash: Option<Dash>,
+    /// Align Stroke of the character stroke (Stroke panel, with type selected): centred on the
+    /// glyph outlines, inside or outside them, as for object strokes; the type stays live.
+    #[serde(default, skip_serializing_if = "crate::skip::is_default")]
+    pub stroke_align: StrokeAlign,
+    /// Superscript or subscript (Character panel).
+    #[serde(default, skip_serializing_if = "crate::skip::is_default")]
+    pub position: CharPosition,
+    /// Small Caps (Character panel): lowercase letters drawn as capitals at this percentage of the
+    /// size (Document Setup ??Type ??Small Caps); None = off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small_caps: Option<f64>,
+    /// Character Alignment (Character panel menu): where characters smaller than the largest on
+    /// their line line up with it.
+    #[serde(default, rename = "charAlign", skip_serializing_if = "crate::skip::is_default")]
+    pub char_align: CharAlign,
+    /// Character Direction (Character panel menu, Middle Eastern options): these characters are
+    /// set left to right or right to left inside their paragraph, each stretch of them a Unicode
+    /// bidi embedding (UAX #9 LRE or RLE); None = Default, the direction the bidi algorithm gives
+    /// them.
+    #[serde(default, rename = "charDirection", skip_serializing_if = "Option::is_none")]
+    pub char_direction: Option<ParaDirection>,
+    /// Character panel menu ??Kashidas: whether these characters may receive a kashida when
+    /// their paragraph is justified with Insert Kashidas. On by default, including old documents.
+    #[serde(default = "crate::yes", skip_serializing_if = "crate::skip::is_true")]
+    pub kashidas: bool,
+    /// Proportional Metrics (Character panel menu, East Asian options): full-width glyphs take the
+    /// font's own proportional widths, OpenType `palt` (#966); in vertical type upright glyphs take
+    /// its proportional heights, `vpal`.
+    #[serde(default, rename = "proportionalMetrics", skip_serializing_if = "crate::skip::is_default")]
+    pub proportional_metrics: bool,
+    /// Tate-chu-yoko (Character panel menu, East Asian options): in vertical type these characters
+    /// stand side by side across one em of the column. Horizontal type keeps the mark and does not
+    /// move them. Two or three half-width digits do this without the mark.
+    /// <https://helpx.adobe.com/illustrator/using/formatting-asian-characters.html>
+    #[serde(default, rename = "tateChuYoko", skip_serializing_if = "crate::skip::is_default")]
+    pub tate_chu_yoko: bool,
+    /// Tate-chu-yoko Settings ??Up/Down (Character panel menu, East Asian options), in points: a
+    /// block of marked characters in vertical type moves up by a positive value and down by a
+    /// negative one. The block takes the value of its first character; automatic digit blocks and
+    /// horizontal type do not move. Saved only when not 0.
+    /// <https://helpx.adobe.com/illustrator/using/formatting-asian-characters.html>
+    #[serde(default, rename = "tcyUpDown", skip_serializing_if = "crate::skip::is_default")]
+    pub tcy_up_down: f64,
+    /// Tate-chu-yoko Settings ??Left/Right, in points: a block of marked characters in vertical type
+    /// moves right by a positive value and left by a negative one, as [`Self::tcy_up_down`] does.
+    #[serde(default, rename = "tcyLeftRight", skip_serializing_if = "crate::skip::is_default")]
+    pub tcy_left_right: f64,
+    /// Standard Vertical Roman Alignment (Character panel menu, East Asian options): in vertical
+    /// type the half-width characters among these (Latin letters, digits and other characters that
+    /// would lie on their side) stand upright one below the other instead of being rotated
+    /// individually. Spaces and tate-chu-yoko blocks do not change, and horizontal type keeps the
+    /// mark and does not change.
+    /// <https://helpx.adobe.com/illustrator/using/formatting-asian-characters.html>
+    #[serde(default, rename = "standardVerticalRoman", skip_serializing_if = "crate::skip::is_default")]
+    pub standard_vertical_roman: bool,
+    /// Warichu (Character panel menu, East Asian options): these characters are set at
+    /// [`Self::warichu_scale`] percent of their size and stacked on [`Self::warichu_lines`] lines
+    /// inside their line, one above the other in horizontal type and side by side in vertical type.
+    /// A stretch of marked characters is one block that takes the settings of its first character
+    /// and stays whole on one line. Type on a path sets them at their own size on the path.
+    /// <https://helpx.adobe.com/illustrator/using/formatting-asian-characters.html>
+    #[serde(default, skip_serializing_if = "crate::skip::is_default")]
+    pub warichu: bool,
+    /// Warichu Settings ??Lines: how many lines a warichu block is stacked on, within
+    /// [`WARICHU_LINES`]. Saved only when not 2.
+    #[serde(default = "two", rename = "warichuLines", skip_serializing_if = "is_two")]
+    pub warichu_lines: u8,
+    /// Warichu Settings ??Line Gap, in points from 0 to [`MAX_WARICHU_GAP`]: the space between the
+    /// lines of a warichu block. Saved only when not 0.
+
+
+================ FILE: crates/ui-egui/src/menus/state.rs ================
+use super::run::{normalize_panel, opt_bool, toolbar_double, toolbar_panel};
+use super::slots::{perspective_grid, recent_font_slot, recent_slot, saved_selection_name, saved_selection_slot, saved_view, saved_view_slot};
+use super::{Brightness, Value, VectorcraftApp};
+use crate::i18n::LangExt as _;
+use craft::keymap::{Chord, CommandRef};
+use craft::ui::runtime::commands;
+
+/// Whether toggle `id` (params `p`) is on, as a button that shows it pressed reads it: the state a Show or Hide item's
+/// label follows ([`super::labels::flip_state`]), else its [`checked`] state.
+pub(crate) fn toggle_on(app: &VectorcraftApp, id: &str, p: &Value) -> Option<bool> {
+    super::labels::flip_state(app, id).or_else(|| checked(app, id, p))
+}
+
+/// Checked state for toggle items. An item whose label flips between what it does (Show Rulers and Hide Rulers) is
+/// not a check item: its label shows the state ([`toggle_on`] reads it).
+pub fn checked(app: &VectorcraftApp, id: &str, p: &Value) -> Option<bool> {
+    if super::labels::flips_label(id) {
+        return None;
+    }
+    if id == "app.language" {
+        let lang = p.get("lang").and_then(Value::as_str).unwrap_or("");
+        let pref = app.session.prefs.interface_language.as_str();
+        return Some(if lang.eq_ignore_ascii_case("auto") {
+            crate::i18n::Lang::from_code(pref).is_none()
+        } else {
+            crate::i18n::Lang::from_code(pref).is_some_and(|l| l.code().eq_ignore_ascii_case(lang))
+        });
+    }
+    let v = &app.ui.view;
+    // An item that can be on or off is `Some` whatever the document and selection (off with none):
+    // the macOS menu bar can't change an item's kind without rebuilding.
+    // The first type object of a kind `kinds` takes among the selected objects and the objects
+    // inside them, in the order the type commands act on them.
+    let selected_text = |kinds: fn(&vectorcraft_engine::doc::TextKind) -> bool| {
+        let st = app.session.active()?;
+        let mut found = None;
+        for n in st.selection.objects.iter().filter_map(|id| st.doc.node(*id)) {
+            n.walk(&mut |c| {
+                if found.is_none()
+                    && let vectorcraft_engine::doc::NodeKind::Text(t) = &c.kind
+                    && kinds(&t.kind)
+                {
+                    found = Some(t);
+                }
+            });
+            if found.is_some() {
+                break;
+            }
+        }
+        found
+    };
+    Some(match id {
+        "type.orientation.vertical" | "type.orientation.horizontal" => {
+            crate::panels::character::shared_text_flag(app, |t| t.vertical) == Some(id == "type.orientation.vertical")
+        }
+        "type.opticalMarginAlignment" => crate::panels::character::shared_text_flag(app, |t| t.optical_margin) == Some(true),
+        // Dynamic Text of the first selected type, which the item turns the other way (point type
+        // counts as off: the item turns it into area type with Block on).
+        "type.dynamicText" => selected_text(|_| true).is_some_and(|t| t.dynamic_text && !matches!(t.kind, vectorcraft_engine::doc::TextKind::Point)),
+        "view.pixelPreview" => v.pixel_preview,
+        "view.trimView" => v.trim_view,
+        "view.snapToPixel" => v.snap_to_pixel,
+        "view.snapToGlyph" => v.snap_to_glyph,
+        // Type on a Path effect of the selected path type.
+        "type.pathOptions" if p.get("effect").is_some() => selected_text(|k| matches!(k, vectorcraft_engine::doc::TextKind::OnPath { .. }))
+            .is_some_and(|t| p.get("effect").and_then(Value::as_str) == Some(t.path_effect.id())),
+        "view.smartGuides" => v.smart_guides,
+        "edit.autoSpellCheck" => v.auto_spell_check,
+        "view.snapToGrid" => v.snap_to_grid,
+        "view.snapToPoint" => v.snap_to_point,
+        // A View ??Rotate View item is checked when the active view is turned to its angle; without
+        // a document no item is checked.
+        "view.rotate" => app.view().zip(p.get("angle").and_then(Value::as_f64)).is_some_and(|(view, a)| (view.rotation - a).abs() < 1e-9),
+        // Object ??Align's Align To items: the choice the Align panel shows.
+        id if let Some(v) = crate::panels::align::align_to_command(id) => crate::panels::align::shown_align_to(app) == v,
+        "window.control" => app.ui.control_bar,
+        "window.helpBar" => app.ui.help_bar,
+        "view.statusBarShow" => p.get("show").and_then(Value::as_str) == Some(app.ui.status_bar_show.param()),
+        "window.control.dock" => p.get("edge").and_then(Value::as_str) == Some(crate::chrome::control_bar_placement(&app.ui)),
+        "window.control.options" => p
+            .get("group")
+            .and_then(Value::as_str)
+            .is_some_and(|g| crate::chrome::CONTROL_BAR_GROUPS.contains(&g) && !app.ui.control_bar_hidden_groups.contains(g)),
+        "window.toolbar" => crate::toolbar::shown(&app.ui),
+        // With an `advanced` param the item picks that layout (the Edit Toolbar drawer's Basic and Advanced rows), and
+        // is checked while the Tools panel has it; omitted or null, it turns Advanced on and off. Any other `advanced`,
+        // which the command rejects, is never checked.
+        "window.toolbarAdvanced" => match opt_bool(p, "advanced") {
+            Ok(None) => app.ui.toolbar_advanced,
+            Ok(Some(advanced)) => advanced == app.ui.toolbar_advanced,
+            Err(_) => false,
+        },
+        "window.toolbarCompact" => app.ui.toolbar_compact,
+        "window.toolbarColumns" => toolbar_panel(&app.ui, p).is_ok_and(|panel| toolbar_double(&app.ui, &panel)),
+        "window.editToolbar" => {
+            app.ui.tools_drawer
+                && crate::custom_toolbars::drawer_target(&app.ui).map(crate::custom_toolbars::key)
+                    == p.get("toolbar").and_then(Value::as_str).map(crate::custom_toolbars::key)
+        }
+        "window.toolbar.custom" => p
+            .get("name")
+            .and_then(Value::as_str)
+            .and_then(|name| crate::custom_toolbars::find(&app.ui, name))
+            .is_some_and(|b| crate::custom_toolbars::is_on(&app.ui, b)),
+        "window.floatTools" => {
+            let tool = p.get("tool").and_then(Value::as_str).unwrap_or("");
+            let toolbar = p.get("toolbar").and_then(Value::as_str);
+            crate::toolbar::strips(app, toolbar).iter().any(|strip| strip.contains(&tool))
+        }
+        "window.taskBar" => app.ui.task_bar,
+        "window.pathfinder.compoundShapes" => app.ui.shape_modes_compound,
+        "window.taskBar.pin" => app.ui.task_bar_place.place.pinned,
+        "window.taskBar.actions" => p
+            .get("action")
+            .and_then(Value::as_str)
+            .is_some_and(|a| crate::canvas::is_task_bar_action(a) && !app.ui.task_bar_hidden_actions.contains(a)),
+        "window.quickPenToolbar" => app.ui.quick_pen_bar,
+        "window.quickPenToolbar.pin" => app.ui.quick_pen_bar_place.place.pinned,
+        "window.learn" => crate::panels::learn::visible(app),
+        "window.panel" => {
+            let panel = p.get("panel").and_then(Value::as_str).unwrap_or("");
+            normalize_panel(panel).is_some_and(|id| crate::panel_docking::visible(app, id))
+        }
+        "window.collapseDock" => crate::panel_docking::dock_collapsed(&app.ui),
+        "window.workspace" => p.get("name").and_then(Value::as_str).is_some_and(|name| crate::workspaces::is_current(&app.ui, name)),
+        // The Tile layout the panes show.
+        "window.arrange.tile" => app.ui.tiled && crate::canvas::TileLayout::from_params(p) == Ok(app.ui.tile_layout),
+        "window.brightness" => p.get("brightness").and_then(Value::as_str).and_then(Brightness::parse) == Some(app.ui.brightness),
+        "view.slices.lock" => app.session.slices_locked(),
+        "object.slice.clipToArtboard" => app.session.active().is_some_and(|d| d.doc.slices_clip_to_artboard),
+        "view.proofColors" => vectorcraft_render::proof::view().proof_colors,
+        "view.overprintPreview" => vectorcraft_render::proof::view().overprint,
+        "view.proofSetup" => p.get("target").and_then(Value::as_str) == Some(vectorcraft_render::proof::view().setup.target.id().as_str()),
+        // Customize??is checked while the proof simulates a profile it chose.
+        "ui.proofSetupDialog" => {
+            matches!(
+                vectorcraft_render::proof::view().setup.target,
+                vectorcraft_color::cms::ProofTarget::Cmyk(_) | vectorcraft_color::cms::ProofTarget::Rgb(_)
+            )
+        }
+        "perspective.grid.snap" => perspective_grid(app).is_some_and(|g| g.snap),
+        "perspective.grid.lockStation" => perspective_grid(app).is_some_and(|g| g.lock_station),
+        "file.documentColorMode" | "object.convertDocumentColorMode" => {
+            let cmyk = app.session.active().is_some_and(|d| d.doc.color_mode == vectorcraft_engine::doc::ColorMode::Cmyk);
+            p.get("mode").and_then(Value::as_str) == Some(if cmyk { "cmyk" } else { "rgb" })
+        }
+        // The ruler context menu lists the document units, the current one checked.
+        "document.setUnits" => {
+            p.get("units").and_then(Value::as_str).and_then(vectorcraft_engine::doc::Unit::named) == Some(app.session.general_unit())
+        }
+        _ => return None,
+    })
+}
+
+/// Menu slots that are left out while they have nothing to show (unused saved views, recent files,
+/// User Defined swatch and graphic style libraries).
+pub(super) fn hidden_when_disabled(id: &str) -> bool {
+    id.starts_with("view.goto")
+        || saved_selection_slot(id).is_some()
+        || id.starts_with("file.openRecent")
+        || id.starts_with(crate::panels::swatches::USER_SLOT)
+        || id.starts_with(crate::panels::graphic_styles::USER_SLOT)
+        || id.starts_with(crate::panels::symbols::USER_SLOT)
+        || id.starts_with(crate::panels::brushes::USER_SLOT)
+        || id.starts_with(crate::dialogs::perspective_presets::SLOT)
+}
+
+/// Menu items another item stands in for right now: Envelope Distort's Reset with Warp and Reset
+/// with Mesh take the place of Make with Warp and Make with Mesh while an envelope is selected.
+/// `why_off` answers [`why_off`] for Release's id.
+fn swapped_out(id: &str, why_off: &mut dyn FnMut(&str) -> Option<Option<String>>) -> bool {
+    let reset = match id {
+        "object.envelope.makeWithWarp" | "object.envelope.makeWithMesh" => false,
+        "object.envelope.resetWithWarp" | "object.envelope.resetWithMesh" => true,
+        _ => return false,
+    };
+    why_off("object.envelope.release").is_none() != reset
+}
+
+/// Menu items shown only with Preferences ??Type ??Show East Asian Options on: Type ??Composite
+
+
+================ FILE: crates/ui-egui/src/panel_docking.rs ================
+//! The window's panels, tool rails and the canvas as one workspace of the framework dock.
+//!
+//! `ui.dock_workspace` holds the layout and where closed and floated panels go back. Its default
+//! ([`default_workspace`]) is the Tools rail docked at the window's start edge, the canvas, and a
+//! dock at the end edge: the Properties 쨌 Layers 쨌 Libraries column, then the icon column (one
+//! group per row of [`ICON_PANEL_GROUPS`]). Floating panels open in OS windows of their own where
+//! the platform has them and inside the main window elsewhere; the framework decides.
+//!
+//! The dock area draws the workspace and applies the user's gestures to it ([`show`]). Commands
+//! change it through [`apply`], which hands the change to the area when a body runs the command in
+//! the area's pass and applies it at once otherwise. Tab and Shift+Tab hide the panels through the
+//! window's shell ([`panels_shown`], [`show_panels`]).
+
+use craft::behavior::dock::{
+    Action, Column, DockEdge, DockPlacement, Floating, Group, Layout, MAX_PANELS, Node, PanelPlace, PanelState, Permissions, SplitSize, Target,
+    Workspace, node_at,
+};
+use std::collections::{BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
+
+use craft::behavior::{Axis, DockSide, IconId};
+use craft::color_ui::ui::ColorPanel;
+use craft::ui::buttons::IconButton;
+use craft::ui::contract::{Bind, BodyCx, PlainData, Props as _, Show as _, SizeLimits, Tracked};
+use craft::ui::docking::{
+    ColumnCards, DockCommands, DockConfig, DockEvent, DockGrid, DockPanels, DockScene, DockSizes, DockTo, DragUnit, FloatSpace, GroupAt, HidePanels,
+    PanelKey, PanelSpec, PanelSpecs, actions as command_actions, move_actions, request_actions,
+};
+use craft::ui::menu::PanelRow;
+use craft::ui::patterns::dock::DockArea;
+use craft::ui::primitives::IconSpec;
+use craft::ui::runtime::commands::CommandRef;
+use craft::ui::runtime::env::{Env, PaneEdge, ShellCx};
+use craft::ui::runtime::frame::{ChromeToggle, request_chrome_toggle};
+use craft::ui::shell::chrome_state;
+use craft::ui::tabs::PanelTabLook;
+use serde_json::{Value, json};
+
+use crate::VectorcraftApp;
+use crate::i18n::LangExt as _;
+use crate::state::{DockTab, ICON_PANEL_GROUPS, UiState};
+use crate::toolbar::Owner;
+
+/// The panel that holds the document area. It never moves, floats, closes or takes tabs.
+pub(crate) const CANVAS: &str = "canvas";
+/// The common minimum width of a docked or floating panel.
+pub(crate) const PANEL_MIN_WIDTH: f32 = 220.0;
+/// Appearance needs room for the row label beside its swatch and stroke weight, including the spaces between them.
+pub(crate) const APPEARANCE_MIN_WIDTH: f32 = 232.0;
+/// The panels that show rows of a list above a footer of buttons.
+pub(crate) const LIST_PANELS: &[&str] = &["swatches", "appearance", "artboards", "history", "variables"];
+/// The least body height of a [`LIST_PANELS`] panel, docked or floating: room for its footer and a few rows. This is
+/// VectorCraft's own value. A dock column whose groups need more height than it has scrolls them.
+pub(crate) const LIST_PANEL_MIN_HEIGHT: f32 = 160.0;
+
+// PLAN: the sheet deletes HEADLESS_AREA, but a command run before the dock first drew (headless, or before the first frame) still needs an area to float into.
+/// The area a command floats into before the dock area ever drew.
+const HEADLESS_AREA: egui::Rect = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1400.0, 900.0));
+
+/// The share a split beside a dock records. A dock's width comes from its columns, so the split never reads it.
+const BESIDE_DOCK: SplitSize = SplitSize::Ratio(0.5);
+
+/// Docking state that lives for the session only.
+#[derive(Default)]
+pub(crate) struct Runtime {
+    /// Where the dock area floats panels, as it was last drawn.
+    space: Option<FloatSpace<String>>,
+    /// A panel a command showed: its floating window comes forward on the next frame.
+    raise: Option<String>,
+    /// The panel the user last clicked or pressed in (a tab, a panel body, a drop).
+    focused: Option<String>,
+    /// Where each dock column was placed last pass, named by a panel of its first group.
+    columns: Vec<(String, egui::Rect)>,
+    /// The OS windows the floating windows showed in last pass, each named by its first panel.
+    windows: Vec<(String, egui::ViewportId)>,
+    /// Whether the shell allowed floating windows last pass, and the screen mode it read.
+    /// Absent before the first draw.
+    floating_visible: Option<(u8, bool)>,
+    /// The shell visibility the current dock pass uses, also read by the floating document canvases.
+    shell: Option<ShellCx>,
+    /// A queued chrome toggle must reach the shell before a capture reads its visibility.
+    visibility_pending: bool,
+    /// What the dock reads of the panels, kept up to date by [`refresh_specs`].
+    specs: Tracked<Specs>,
+    /// The tool rails of the layout, which Shift+Tab keeps shown, kept up to date by [`refresh_specs`].
+    rails: Tracked<BTreeSet<PanelKey>>,
+    /// What each tool rail of the layout reads across passes, by its panel.
+    pub(crate) rail_models: HashMap<String, crate::toolbar::RailModel>,
+    /// Automatic tool strip closures requested during the dock pass.
+    pub(crate) pending_strip_closures: Vec<String>,
+    /// A panel just floated out of a tool rail, whose window takes over the held press on the next
+    /// pass, with the pointer at this point inside it ([`continue_move`]).
+    hand_over: Option<(String, egui::Vec2)>,
+    /// The overlay layers panel bodies showed in during the last pass: an icon column's flyout, a floating window in the
+    /// main window ([`panel_layer`]).
+    panel_layers: Vec<egui::Id>,
+    /// The layers panel bodies show in during this pass, which become `panel_layers` once the dock area is drawn.
+    drawing_layers: Vec<egui::Id>,
+}
+
+/// Is `id` an overlay layer that a panel body showed in during the last pass (an icon column's flyout)?
+pub(crate) fn panel_layer(app: &VectorcraftApp, id: egui::Id) -> bool {
+    app.dock_rt.panel_layers.contains(&id)
+}
+
+/// `ui.docking`: the layout in use, the hidden panels, the open flyout, the focused panel, the
+/// Auto-Collapse preference, whether the panels show, the window edge whose panels are revealed
+/// while they are hidden, and where the dock columns and floating windows were last drawn.
+pub(crate) fn inspect(app: &VectorcraftApp, ctx: &egui::Context) -> Value {
+    let workspace = &app.ui.dock_workspace;
+    let layout = workspace.layout();
+    let rect = |r: &egui::Rect| [r.left(), r.top(), r.width(), r.height()];
+    let peek = chrome_state(ctx, egui::ViewportId::ROOT).revealed.and_then(peek::Edge::of_reveal).map(peek::Edge::id);
+    let columns: Vec<Value> = app.dock_rt.columns.iter().map(|(panel, r)| json!({"panel": panel, "rect": rect(r)})).collect();
+    let windows: Vec<Value> = app.dock_rt.windows.iter().map(|(panel, viewport)| json!({"panel": panel, "viewport": viewport.0.value()})).collect();
+    json!({
+        "layout": layout,
+        "hidden": workspace.hidden().iter().map(|(panel, _)| panel).collect::<Vec<_>>(),
+        "flyout": app.ui.open_panel,
+        "focused": app.dock_rt.focused.as_ref().filter(|p| layout.contains(p)),
+        "autoCollapse": app.session.prefs.auto_collapse_icon_panels,
+        "panelsShown": panels_shown(app),
+        "peek": peek,
+        "columns": columns,
+        "windows": windows,
+    })
+}
+
+fn normalize(raw: &str) -> Option<&str> {
+    crate::menus::normalize_panel(raw)
+}
+
+/// Is `id` a tool rail: the Tools panel, a toolbar made with New Toolbar, or a group torn off
+/// either of them?
+fn is_rail(id: &str) -> bool {
+    id == crate::toolbar::TOOLS || id.starts_with("toolbar:") || id.starts_with("strip:")
+}
+
+/// Does the app know panel `id`: the canvas, a Window-menu panel, a tool rail, a library panel or a
+/// plug-in panel? Rail, library and plug-in keys are made at run time, so they are known by their
+/// form.
+pub(crate) fn registered(id: &str) -> bool {
+    id == CANVAS
+        || is_rail(id)
+        || crate::panels::library_panel::parse(id).is_some()
+        || crate::panels::plugin_panel::parse(id).is_some()
+        || normalize(id) == Some(id)
+}
+
+/// The registered id `raw` names: a Window-menu panel by its id or English name in any case, or a
+/// panel id made at run time.
+fn panel_id(raw: &str) -> Option<String> {
+    normalize(raw).map(str::to_owned).or_else(|| registered(raw).then(|| raw.to_owned()))
+}
+
+/// What may happen to panel `id`: the canvas is protected; a tool rail neither collapses to icons
+/// nor shares its column; any other panel may do everything.
+fn permissions(id: &str) -> Permissions {
+    if id == CANVAS {
+        Permissions::PROTECTED
+    } else if is_rail(id) {
+        Permissions::ALL.collapses(false).shares_column(false)
+    } else {
+        Permissions::ALL
+    }
+}
+
+/// The rail panel `id` draws: the Tools panel, a toolbar of `ui.custom_toolbars`, or a group torn
+/// off one of them.
+fn rail_owner(ui: &UiState, id: &str) -> Option<Owner> {
+    rail_owner_among(ui.custom_toolbars.iter().map(|bar| bar.id), id)
+}
+
+// PLAN: the strip key's form belongs to `toolbar::strip_id` (chrome-w10), which offers no parse; the owner is found by building each candidate's key with `Owner::panel`.
+/// [`rail_owner`] among the toolbars with ids `toolbars`.
+fn rail_owner_among(toolbars: impl Iterator<Item = u32>, id: &str) -> Option<Owner> {
+    if !is_rail(id) {
+        return None;
+    }
+
+
+================ FILE: crates/render/src/encode.rs ================
+//! Raster export: render a document region with [`RasterExportOptions`] (resolution, background,
+//! anti-aliasing) and encode it as PNG ([`png`]: resolution in `pHYs`, Adam7 interlacing), JPEG
+//! ([`jpeg`]: RGB, CMYK or grey, progressive, resolution and colour profile), lossless or lossy WebP, or
+//! a palette image ([`quantize`]) as PNG-8 or [`gif`], [`tiff`] (RGB, CMYK or grey, LZW, either byte
+//! order, the profile), [`bmp`] (1??2 bits, RLE) or [`tga`]; [`web`] adds what Save for Web optimises
+//! further (web snap, colour table edits, lossy GIF, comments); [`psd`] writes layered bitmaps.
+
+pub mod bmp;
+pub mod gif;
+pub mod jpeg;
+pub mod png;
+pub mod psd;
+mod psd_type;
+pub mod quantize;
+pub mod tga;
+pub mod tiff;
+pub mod web;
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use craft_geom::Rect;
+use vectorcraft_doc::{Document, Node, NodeKind, SymbolBoxes};
+
+use crate::{AntiAlias, RenderOptions, Rendered, Renderer, fx};
+
+/// A raster file format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RasterFormat {
+    Png,
+    Jpeg,
+    WebP,
+    /// Indexed PNG: a palette of up to 256 colours.
+    Png8,
+    Gif,
+    Tiff,
+    Bmp,
+    Tga,
+    /// Layered bitmap (.psd).
+    Psd,
+}
+
+/// How a raster export renders and encodes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RasterExportOptions {
+    /// Resolution in pixels per inch: 72 renders one pixel per point. Stored in the file.
+    pub ppi: f64,
+    /// Opaque background colour (RGB); `None` = transparent (JPEG has no alpha: white).
+    pub background: Option<[u8; 3]>,
+    pub anti_alias: AntiAlias,
+    /// PNG, PNG-8: Adam7 interlacing; GIF: interlaced rows.
+    pub interlaced: bool,
+    /// JPEG quality 0??00, and lossy WebP's.
+    pub quality: u8,
+    /// WebP: lossless (`true`), or lossy at [`Self::quality`].
+    pub webp_lossless: bool,
+    /// WebP: the sRGB profile in an `ICCP` chunk.
+    pub webp_embed_icc: bool,
+    /// JPEG colour model, coding and profile.
+    pub jpeg: jpeg::JpegOptions,
+    /// PNG-8 and GIF: the colour reduction (also BMP's at 1, 4 and 8 bits).
+    pub palette: quantize::PaletteOptions,
+    /// TIFF colour model, compression, byte order and profile.
+    pub tiff: tiff::TiffOptions,
+    /// BMP layout, depth, compression and row order.
+    pub bmp: bmp::BmpOptions,
+    /// Targa depth.
+    pub tga: tga::TgaOptions,
+    /// PSD colour model, layers and profile.
+    pub psd: psd::PsdOptions,
+    /// Appearance of Black ??Printing / Exporting ??Output All Blacks as Rich Black: pure CMYK
+    /// black (K alone at 100%) becomes RGB black in RGB raster exports (document values unchanged).
+    pub rich_black: bool,
+}
+
+impl Default for RasterExportOptions {
+    fn default() -> Self {
+        Self {
+            ppi: 72.0,
+            background: None,
+            anti_alias: AntiAlias::Art,
+            interlaced: false,
+            quality: 90,
+            webp_lossless: true,
+            webp_embed_icc: true,
+            jpeg: jpeg::JpegOptions::default(),
+            palette: quantize::PaletteOptions::default(),
+            tiff: tiff::TiffOptions::default(),
+            bmp: bmp::BmpOptions::default(),
+            tga: tga::TgaOptions::default(),
+            psd: psd::PsdOptions::default(),
+            rich_black: false,
+        }
+    }
+}
+
+impl RasterExportOptions {
+    /// Pixels per point.
+    pub fn scale(&self) -> f64 {
+        self.ppi / 72.0
+    }
+
+    /// What the renderer draws for `format`: template layers and guides left out, over the background
+    /// (white for a JPEG or a flat PSD without one), composited in floating point.
+    pub fn render_options(&self, format: RasterFormat) -> RenderOptions {
+        let flat = format == RasterFormat::Jpeg || (format == RasterFormat::Psd && !self.psd.layers);
+        let background = self.background.or(flat.then_some([255; 3]));
+        RenderOptions {
+            background: background.map(|[r, g, b]| [r, g, b, 255]),
+            skip_templates: true,
+            anti_alias: self.anti_alias,
+            // Opaque art stays exactly opaque where translucent edges cross it (#787).
+            precise: true,
+            // Shapes meeting edge to edge leave no seam (#983).
+            supersample: true,
+            rasterize_bands: true,
+            rich_black: self.rich_black,
+            ..Default::default()
+        }
+    }
+
+    /// Encode a rendered image as `format`. A CMYK JPEG separates the screen colours, and a PSD is
+    /// flat; [`Renderer::export_region`] draws the inks and the layers instead.
+    pub fn encode(&self, img: &Rendered, format: RasterFormat) -> Result<Vec<u8>, String> {
+        match format {
+            RasterFormat::Png => {
+                png::encode(&img.to_straight(), img.width, img.height, &png::PngOptions { ppi: Some(self.ppi), interlaced: self.interlaced })
+            }
+            RasterFormat::Jpeg => {
+                let px = match self.jpeg.color_model {
+                    jpeg::ColorModel::Cmyk => jpeg::separated(img),
+                    model => jpeg::screen_pixels(img, model == jpeg::ColorModel::Gray),
+                };
+                jpeg::encode(&px, img.width, img.height, self.quality, Some(self.ppi), &self.jpeg)
+            }
+            RasterFormat::WebP => webp(img, (!self.webp_lossless).then_some(self.quality), self.webp_embed_icc),
+            RasterFormat::Png8 | RasterFormat::Gif => {
+                let ix = quantize::quantize(&img.to_straight(), img.width, img.height, &self.palette);
+                match format {
+                    RasterFormat::Gif => gif::encode(&ix, self.interlaced),
+                    _ => png::encode_indexed(&ix, &png::PngOptions { ppi: Some(self.ppi), interlaced: self.interlaced }),
+                }
+            }
+            RasterFormat::Tiff => tiff::encode(img, self.ppi, &self.tiff),
+            RasterFormat::Bmp => bmp::encode(&img.to_straight(), img.width, img.height, self.ppi, &self.bmp, &self.palette),
+            RasterFormat::Tga => tga::encode(&img.to_straight(), img.width, img.height, &self.tga),
+            RasterFormat::Psd => psd::encode(img, self.ppi, &self.psd),
+        }
+    }
+
+    /// Does `format` write ink amounts (a CMYK JPEG or TIFF)?
+    fn cmyk(&self, format: RasterFormat) -> bool {
+        match format {
+            RasterFormat::Jpeg => self.jpeg.color_model == jpeg::ColorModel::Cmyk,
+            RasterFormat::Tiff => self.tiff.color_model == jpeg::ColorModel::Cmyk,
+            _ => false,
+        }
+    }
+}
+
+impl Renderer {
+    /// Render `region` of `doc` (an artboard or any rect) as exported and encode it as `format`.
+    /// Callers check the size first ([`crate::raster_size`]). A CMYK JPEG or TIFF is drawn as ink
+    /// amounts ([`Renderer::render_region_inks`]); a PSD with its layers ([`psd::export`]).
+    pub fn export_region(&mut self, doc: &Document, region: Rect, format: RasterFormat, opts: &RasterExportOptions) -> Result<Vec<u8>, String> {
+        if format == RasterFormat::Psd {
+            return psd::export(self, doc, region, opts);
+        }
+        if opts.cmyk(format) {
+            let (w, h) = crate::region_pixels(region, opts.scale());
+            let inks = self.render_region_inks(doc, region, opts.scale(), &opts.render_options(format));
+            return match format {
+                RasterFormat::Tiff => tiff::encode_samples(&inks, w, h, opts.ppi, &opts.tiff),
+                _ => jpeg::encode(&inks, w, h, opts.quality, Some(opts.ppi), &opts.jpeg),
+            };
+        }
+        let img = self.render_region_with(doc, region, opts.scale(), &opts.render_options(format));
+        opts.encode(&img, format)
+    }
+}
+
+
+================ FILE: apps/vectorcraft/src/printing.rs ================
+//! Desktop printer transport. VectorCraft composes the sheets; craft-print owns discovery and spooling.
+//! CUPS jobs leave repeated copies to the queue. Windows and direct-PDF jobs embed every copy.
+use std::process::Command;
+use vectorcraft_ui_egui::print::{Paper, Papers, PrintJob, PrintService, Printer};
+
+mod direct_pdf;
+
+#[derive(Default)]
+pub struct SystemPrint {
+    /// The paper-size lookup in flight, dropped when its worker answers or disconnects.
+    papers: PaperLookup,
+    /// The settings chosen in the printer driver's own dialog with Setup??(Windows). They stay in memory for this
+    /// session, and each job printed on the printer they were chosen for carries them.
+    driver: KeptDriverSettings,
+    /// The main window, which the driver's dialog is modal to (Windows).
+    #[cfg(windows)]
+    parent: Option<isize>,
+}
+
+/// The driver settings Setup??chose, one for each printer, the newest last.
+type KeptDriverSettings = std::sync::Arc<std::sync::Mutex<Vec<craft::print::DriverSettings>>>;
+
+/// The driver settings kept in `driver`.
+fn kept(driver: &KeptDriverSettings) -> Vec<craft::print::DriverSettings> {
+    driver.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+/// The kept settings chosen for `printer`.
+fn kept_for<'a>(kept: &'a [craft::print::DriverSettings], printer: &str) -> Option<&'a craft::print::DriverSettings> {
+    kept.iter().find(|d| d.printer() == printer)
+}
+
+/// The printer a job on `printer` goes to: `printer`, or for a job on the default printer, the printer `default`
+/// names when settings are `kept` for it, so the job and its settings name the same printer. `None`: the spooler's
+/// default.
+fn job_printer(printer: Option<&str>, kept: &[craft::print::DriverSettings], default: impl FnOnce() -> Option<String>) -> Option<String> {
+    match printer {
+        Some(printer) => Some(printer.to_string()),
+        None if kept.is_empty() => None,
+        None => default().filter(|default| kept_for(kept, default).is_some()),
+    }
+}
+
+/// Print `job` on [`job_printer`] with the `kept` settings chosen for that printer. A direct-PDF job, which does not
+/// go through the driver, keeps its printer.
+fn print_with_kept(job: &PrintJob, kept: &[craft::print::DriverSettings], default: impl FnOnce() -> Option<String>) -> Result<String, String> {
+    let kept: &[craft::print::DriverSettings] = if job.direct_pdf { &[] } else { kept };
+    let printer = job_printer(job.printer, kept, default);
+    let printer = printer.as_deref();
+    let job =
+        PrintJob { printer, title: job.title, pdf: job.pdf, copies: job.copies, collate: job.collate, paper: job.paper, direct_pdf: job.direct_pdf };
+    system::print(&job, printer.and_then(|p| kept_for(kept, p)))
+}
+
+/// The system's default printer, from its queue list.
+fn default_printer() -> Option<String> {
+    system::queues().into_iter().find(|p| p.default).map(|p| p.name)
+}
+
+/// Keep `settings` in `kept` in place of the earlier ones for their printer.
+#[cfg(any(windows, test))]
+fn keep(kept: &mut Vec<craft::print::DriverSettings>, settings: craft::print::DriverSettings) {
+    forget(kept, settings.printer());
+    kept.push(settings);
+}
+
+/// Drop the settings `kept` holds for `printer`.
+#[cfg(any(windows, test))]
+fn forget(kept: &mut Vec<craft::print::DriverSettings>, printer: &str) {
+    kept.retain(|d| d.printer() != printer);
+}
+
+/// What Setup??opened in place of the driver's dialog (Windows).
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opened {
+    /// The printer's own preferences.
+    Printer,
+    /// The system's printer settings.
+    Settings,
+}
+
+/// After Setup??`opened` preferences for `printer` in place of the driver's dialog: once the printer's own
+/// preferences open, the settings `kept` for it are dropped, so later jobs use the preferences chosen there. They stay
+/// when only the system's printer settings open, or nothing opens.
+#[cfg(any(windows, test))]
+fn after_preferences(kept: &mut Vec<craft::print::DriverSettings>, printer: &str, opened: &Result<Opened, String>) {
+    if matches!(opened, Ok(Opened::Printer)) {
+        forget(kept, printer);
+    }
+}
+
+impl SystemPrint {
+    /// The print service for the app's main `window`.
+    pub(crate) fn new(window: &crate::host_services::Parent) -> Self {
+        #[cfg(windows)]
+        {
+            use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+            let parent = window.as_ref().and_then(|window| match window.window_handle().ok()?.as_raw() {
+                RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                _ => None,
+            });
+            Self { parent, ..Self::default() }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            Self::default()
+        }
+    }
+
+    /// Setup??on Windows: the driver's own dialog for `printer` (`None` or blank: the default printer), whose
+    /// settings this session's jobs on that printer use. A name that is not an installed printer is an error. A driver
+    /// without a dialog of its own opens the printer's preferences, and once they open the settings kept for it are
+    /// dropped, so later jobs use the preferences chosen there. When only the system's printer settings open, the kept
+    /// settings stay. With no printer installed, the system's printer settings open.
+    #[cfg(windows)]
+    fn driver_setup(&mut self, printer: Option<&str>) -> Result<(), String> {
+        use vectorcraft_ui_egui::hang_beacon::{Activity, BEACON};
+        let list = system::queues();
+        let named = printer.map(str::trim).filter(|p| !p.is_empty());
+        if let Some(name) = named
+            && !list.iter().any(|q| q.name == name)
+        {
+            return Err(format!("The printer {name} is not installed"));
+        }
+        let default = || list.iter().find(|p| p.default).or_else(|| list.first()).map(|p| p.name.clone());
+        let Some(target) = named.map(str::to_string).or_else(default) else {
+            return system::preferences(None).map(drop);
+        };
+        let parent = self.parent;
+        let earlier = kept(&self.driver);
+        let chosen = {
+            // The driver's dialog waits for the user, which the hang report does not count as a stall.
+            let _waiting = BEACON.activity(Activity::Dialog);
+            choose_driver_settings(Some(target.as_str()), kept_for(&earlier, &target).cloned(), |job| {
+                craft::print::driver_settings_dialog(job, parent)
+            })
+        };
+        match chosen {
+            Ok(Some(settings)) => {
+                keep(&mut self.driver.lock().unwrap_or_else(std::sync::PoisonError::into_inner), settings);
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(e) => {
+                log::debug!("printing: the driver's settings dialog did not open: {e}");
+                let opened = system::preferences(Some(target.as_str()));
+                after_preferences(&mut self.driver.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &target, &opened);
+                opened.map(drop)
+            }
+        }
+    }
+}
+
+impl PrintService for SystemPrint {
+    fn printers(&mut self) -> Vec<Printer> {
+        system::printers()
+    }
+    fn print(&mut self, job: &PrintJob) -> Result<String, String> {
+        let note = print_with_kept(job, &kept(&self.driver), default_printer)?;
+        Ok(sent(job.title, job.printer, &note))
+    }
+    fn shared_printers(&self) -> Option<vectorcraft_ui_egui::print::SharedPrintersFn> {
+        Some(std::sync::Arc::new(system::queues))
+    }
+    fn shared_print(&self) -> Option<vectorcraft_ui_egui::print::SharedPrintFn> {
+        // The settings as they are when the job is queued: a later Setup??does not change a job already waiting.
+        let driver = kept(&self.driver);
+        Some(std::sync::Arc::new(move |job| print_with_kept(job, &driver, default_printer).map(|note| sent(job.title, job.printer, &note))))
+    }
+    fn applies_paper(&self) -> bool {
+        !cfg!(windows)
+    }
+    fn turns_landscape(&self) -> bool {
+        // macOS's `lp` doesn't turn a landscape page to the paper: it cuts it off on upright
+        // paper. craft-print turns each sheet to its own orientation on Windows.
+        !cfg!(target_os = "macos")
+    }
+    fn makes_copies(&self) -> bool {
+
+
+================ FILE: .github/workflows/ci.yml ================
+name: CI
+
+# Quality gates for every push to main and every pull request (`cargo xtask ci`), through the
+# suite's shared gate workflow in craft-common-actions. Every night the gate runs a cold build:
+# the safety net for the workspace crates it keeps between runs (`cache-workspace-crates`), and a
+# fresh start for that cache entry.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 3 * * *"
+  # `labeled` so adding the `full-ci` label starts a run of all six shards.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a PR branch cancels its older run; every push to main runs to the end. Adding
+# any label other than `full-ci` gets a group of its own, so it never cancels a real run.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    # `cache-replace` below needs `actions: write` to delete cache entries. Of gate.yml's jobs, only
+    # `main CI turn` and `cache replace` inherit it; the others set their own permissions.
+    permissions:
+      contents: read
+      actions: write
+    # Tracks @main so suite-wide CI fixes reach every app without a PR in each repository.
+    uses: storytold/craft-common-actions/.github/workflows/gate.yml@main
+    with:
+      # Same craft-fonts commit as release.yml.
+      craft-fonts-ref: 16bbfc3d451fad51971ca3f2a28c1e69e279b67c
+      # A cold build of every shard's tests (the nightly run, or any run after a toolchain or
+      # lockfile change) took 90 minutes to reach its last three steps on 2026-11-27 and was
+      # canceled there; with those steps and the save it needs about two hours.
+      timeout-minutes: 150
+      # The gate's test binaries carry no debug info and no symbols (CARGO_PROFILE_TEST_DEBUG=0,
+      # CARGO_PROFILE_TEST_STRIP=symbols), as photocraft's do: linking ~100 test binaries with line
+      # tables ran the hosted runner out of resources, and it stopped mid-link with "received a
+      # shutdown signal" (exit 143). Panics still name file and line; local builds keep Cargo.toml's
+      # line tables.
+      dev-strip: true
+      # The workspace crates also build without line tables. A panic still names its file and line.
+      dev-debug: "0"
+      # The `build (<os>)` job builds every shard's tests with one cargo command, which compiles
+      # vectorcraft-engine's and vectorcraft-ui-egui's library test harnesses one at a time and
+      # alone (xtask/src/rustc_lock.rs), and writes one nextest archive per shard with that shard's
+      # test binaries (`cargo xtask ci archive`), then runs the doctests and the tests
+      # built without the bundled fonts (`cargo xtask ci after-archive`), whose second build of the
+      # workspace crates the build job's cache entry keeps. Five test legs download their own archive and
+      # run it without building: shards 1 and 2 each run half of vectorcraft-ui-egui's tests, and
+      # shards 3 to 5 the tests of their own crates (xtask/src/shards.rs). The `lint (<os>)` leg
+      # runs the other `cargo xtask ci` steps beside them, with a dependency cache of its own.
+      # `gate (<os>)` passes when the build and every test leg that ran passed; `lint (<os>)` is a
+      # check of its own.
+      test-shards: 5
+      shard-command: cargo xtask ci shard
+      archive-command: cargo xtask ci archive
+      shard-archives: true
+      after-archive-command: cargo xtask ci after-archive
+      lint-command: cargo xtask ci checks
+      # A pull request runs only the test shards whose crates its changes reach: the crates that
+      # own a changed file or declare a read of it (`[package.metadata.craft] reads`), and every
+      # crate that depends on them. The `select legs` log lists the shards left out and why; pushes
+      # to main, the nightly run and the `full-ci` label run all five. `shard-members` names each
+      # shard's crates, as xtask/src/shards.rs ??GROUPS does.
+      select-tests: true
+      shard-members: |
+        vectorcraft-ui-egui
+        vectorcraft-ui-egui
+        vectorcraft-engine
+        vectorcraft vectorcraft-web vectorcraft-cli vectorcraft-mcp xtask vectorcraft-eps vectorcraft-render vectorcraft-three-d
+        (rest)
+      # The dependency cache also keeps the compiled workspace crates and their library and binary
+      # test executables (not the integration tests' executables), so a pull request's build
+      # rebuilds only the crates its changes reach. Each main run's `build` job saves a rolling
+      # entry of its own, and every build restores the newest one. With `cache-replace`, the gate's
+      # `cache replace` job deletes the entry it replaced as soon as the `build` job ends, so the
+      # branch does not hold two rolling entries while the test legs run; cache-prune.yml still runs
+      # after each attempt and deletes any entry that job missed. The nightly run restores nothing
+      # and builds everything from source.
+      cache-workspace-crates: true
+      cache-replace: true
+      cold-build: ${{ github.event_name == 'schedule' }}
+      packages: >-
+        pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev
+        libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers
+        libgl1-mesa-dev
+      # `.rs` files that no workspace module reaches on purpose: fixture trees (the gate's default)
+      # and the example panel plug-in, a Cargo project of its own that builds for wasm32 only.
+      unreached-rs-allow: |
+        **/fixtures/**
+        crates/plugins/example-panel/**
+
+  # The nightly cold run never restores the rolling crates entry, so the old entry is only overlap
+  # while the cold run saves its own: two entries of about 4.6 GB, which with the others go over the
+  # 10 GB cache limit and get the corpus, SonarCloud and Windows ARM64 entries evicted. This deletes
+  # the old entries when the `build` job starts saving (craft-common-actions actions/cache-prune,
+  # `clear-rolling-on-save`). When the job fails or is canceled, before its save or during it, this
+  # job fails too, so "Re-run failed jobs" runs it again beside the re-run build. The build starts
+  # after `gate / select legs` and a free runner. The action waits up to `watch-minutes` from its
+  # own start for the build to start, then up to `watch-minutes` from the build's start for the save
+  # to finish, so `timeout-minutes` stays above twice `watch-minutes`.
+  cold-cache-clear:
+    name: cold cache clear
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      actions: write
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - name: Delete the old rolling entries before the save
+        uses: storytold/craft-common-actions/actions/cache-prune@main
+        with:
+          clear-rolling-on-save: '^gate / build \(ubuntu-'
+          # The rolling family of the gate's `build` job: its keys without the profile hash and the
+          # run and attempt numbers.
+          rolling-family: v2-rust-gate-crates-Linux-x64
+          # The same condition as the gate's `cache-save` for the build job.
+          cache-save: ${{ github.ref_name == github.event.repository.default_branch }}
+          # The build job's step with `continue-on-error: true` (craft-common-actions gate.yml).
+          tolerated-steps: Trim the cache entry to this build
+          # Longer than the gate's `timeout-minutes` above, so a build that runs to its limit still
+          # reaches its save.
+          watch-minutes: 160
+

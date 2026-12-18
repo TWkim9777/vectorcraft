@@ -1,4 +1,4 @@
-﻿name: 한국어 라벨 검수기 빌드 및 릴리스
+name: 한국어 라벨 검수기 빌드 및 릴리스
 
 on:
   push:
@@ -56,7 +56,7 @@ jobs:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/.craft-fonts
           VECTORCRAFT_PACKAGED: "1"
         run: |
-          cargo build --release --locked -p vectorcraft
+          cargo build --release -p vectorcraft
 
       - name: 패키징용 fonts 폴더 생성
         shell: pwsh
@@ -64,7 +64,7 @@ jobs:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/.craft-fonts
         run: |
           $HostTarget = ((& rustc -vV) | Where-Object { $_ -like 'host: *' } | Select-Object -First 1) -replace '^host: ', ''
-          cargo run -q --locked -p xtask --target $HostTarget -- font-folder --packaged "target/release/fonts" "target/release/vectorcraft.exe"
+          cargo run -q -p xtask --target $HostTarget -- font-folder --packaged "target/release/fonts" "target/release/vectorcraft.exe"
 
       - name: (1) 포터블 ZIP 생성
         shell: pwsh
