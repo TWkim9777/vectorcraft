@@ -1,0 +1,18 @@
+﻿[package]
+name = "vectorcraft-inspector"
+description = "한국어 라벨 검수 뷰어, 마크업(.markup.json), 시안/문구 비교 및 바코드 검증 모듈"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+egui = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+image = { workspace = true }
+rxing = { version = "0.7", default-features = false, features = ["image"] }
+similar = { version = "2.6", features = ["unicode"] }
