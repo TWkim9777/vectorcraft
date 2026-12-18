@@ -1,0 +1,99 @@
+﻿name: 한국어 라벨 검수기 빌드 및 릴리스
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Windows x64 설치 파일 및 포터블 ZIP 생성
+    runs-on: windows-latest
+
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      - name: craft-fonts 글꼴 저장소 체크아웃
+        uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-fonts
+          ref: 16bbfc3d451fad51971ca3f2a28c1e69e279b67c
+          path: .craft-fonts
+
+      - name: Rust 툴체인 설치 (1.100 이상 호환용 nightly/stable 확인)
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cargo 빌드 캐시 적용
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "windows-x64-inspector"
+
+      - name: 버전 및 태그 계산
+        id: meta
+        shell: pwsh
+        run: |
+          $cargo = Get-Content Cargo.toml -Raw
+          if ($cargo -match 'version\s*=\s*"([^"]+)"') {
+            $ver = $Matches[1]
+          } else {
+            $ver = "0.25.3"
+          }
+          $tag = "v$ver-ko.$($env:GITHUB_RUN_NUMBER)"
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Release 바이너리 빌드
+        shell: pwsh
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/.craft-fonts
+          VECTORCRAFT_PACKAGED: "1"
+        run: |
+          cargo build --release --locked -p vectorcraft
+
+      - name: 패키징용 fonts 폴더 생성
+        shell: pwsh
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/.craft-fonts
+        run: |
+          $HostTarget = ((& rustc -vV) | Where-Object { $_ -like 'host: *' } | Select-Object -First 1) -replace '^host: ', ''
+          cargo run -q --locked -p xtask --target $HostTarget -- font-folder --packaged "target/release/fonts" "target/release/vectorcraft.exe"
+
+      - name: (1) 포터블 ZIP 생성
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $stage = "dist/portable/VectorCraft-LabelInspector-$ver-portable"
+          New-Item -ItemType Directory -Force -Path "$stage/fonts" | Out-Null
+          Copy-Item "target/release/vectorcraft.exe" "$stage/"
+          Copy-Item "target/release/fonts/*" "$stage/fonts/" -Recurse -ErrorAction SilentlyContinue
+          Copy-Item "LICENSE*" "$stage/" -ErrorAction SilentlyContinue
+          Set-Content -Path "$stage/portable.txt" -Value "portable" -Encoding UTF8
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/VectorCraft-LabelInspector-$ver-x64-Portable.zip" -Force
+
+      - name: (2) Inno Setup 사용자 계정(Per-user) 설치 파일 생성
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          iscc "/DAppVersion=$ver" "packaging/windows/inspector-setup.iss"
+
+      - name: GitHub Releases 업로드
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "라벨 검수기 ${{ steps.meta.outputs.tag }}"
+          make_latest: true
+          body: |
+            ### 다운로드 안내
+            - **설치 파일 (`*-Setup.exe`)**: 관리자 권한 없이 현재 사용자 계정에 설치되며 시작 메뉴와 `.ai` 기본 앱 목록에 등록됩니다.
+            - **포터블 (`*-Portable.zip`)**: 설치가 막힌 PC에서 압축만 풀고 바로 실행할 수 있습니다.
+          files: |
+            dist/VectorCraft-LabelInspector-*-x64-Setup.exe
+            dist/VectorCraft-LabelInspector-*-x64-Portable.zip
