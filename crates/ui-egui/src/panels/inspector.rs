@@ -275,13 +275,17 @@ fn compare_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot, u
         return;
     }
     let mut chosen = app.ui.inspector.compare_with.filter(|u| others.iter().any(|o| o.0 == *u)).unwrap_or(others[0].0);
-    egui::ComboBox::from_label("비교할 시안")
-        .selected_text(others.iter().find(|o| o.0 == chosen).map_or("", |o| o.1.as_str()))
-        .show_ui(ui, |ui| {
-            for (u, label) in &others {
-                ui.selectable_value(&mut chosen, *u, label);
-            }
-        });
+    ui.horizontal(|ui| {
+        use craft::behavior::Mixed;
+        use craft::ui::contract::{Bind, Entry, Show as _};
+        use craft::ui::pickers::Select;
+
+        ui.label("비교할 시안");
+        let entries: Vec<Entry<u64>> = others.iter().map(|(u, label)| Entry::new(*u, label.clone())).collect();
+        if let Some(picked) = Select::new("비교할 시안", Bind::given(Mixed::Same(chosen)), &entries).show(ui).events.committed().copied() {
+            chosen = picked;
+        }
+    });
     app.ui.inspector.compare_with = Some(chosen);
     if ui.button("비교하기").clicked() {
         let result = run_compare(app, snap, chosen);

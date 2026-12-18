@@ -1,7 +1,7 @@
 //! 글자 수정(2단계)의 순수 규칙: 찾기, 저장 파일 이름, 글꼴에 없는 글자 확인, 저장 후 검사.
 //! 문서를 실제로 바꾸는 일은 엔진 명령(`text.editRange`)이 하고, 여기서는 판단만 한다.
 
-use crate::{DocColorMode, DocumentSnapshot, InspectableKind, ChangeLog, EditCommand, EditRecord, pt_to_mm};
+use crate::{ChangeLog, DocColorMode, DocumentSnapshot, EditCommand, EditRecord, InspectableKind, pt_to_mm};
 use std::path::{Path, PathBuf};
 
 /// 찾은 곳 하나. `start..end`는 글자 내용 안의 바이트 위치.
@@ -166,7 +166,7 @@ pub fn size_mm(width_pt: f64, height_pt: f64) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InspectableNode};
+    use crate::InspectableNode;
 
     fn snap(texts: &[&str]) -> DocumentSnapshot {
         DocumentSnapshot {

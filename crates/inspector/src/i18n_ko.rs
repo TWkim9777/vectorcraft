@@ -1,4 +1,4 @@
-﻿//! 라벨 검수 전용 한국어 문자열 모음 (원본 i18n과 분리하여 upstream 충돌 방지)
+//! 라벨 검수 전용 한국어 문자열 모음 (원본 i18n과 분리하여 upstream 충돌 방지)
 
 pub struct KoStrings;
 
@@ -45,4 +45,5 @@ impl KoStrings {
     pub const ERR_OPEN_FAILED: &'static str = "파일을 열 수 없습니다. PDF 호환 옵션으로 저장된 AI 파일인지 확인해 주세요.";
     pub const ERR_MARKUP_IO: &'static str = "표시 파일(.markup.json)을 읽거나 쓰는 중 오류가 발생했습니다.";
     pub const ERR_SAVE_FORMAT: &'static str = "원래 형식이 .ai 또는 .pdf인 파일만 새 파일로 저장할 수 있습니다.";
+    pub const EDIT_OUTLINED: &'static str = "윤곽선(아웃라인) 처리된 객체라 글자를 수정할 수 없습니다.";
 }
