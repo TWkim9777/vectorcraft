@@ -826,6 +826,7 @@ fn built_in_tree(english_names: bool, listed: &Listed) -> Vec<(&'static str, Vec
                 panel("Production Preflight", crate::panels::preflight::ID),
                 panel("Repeater", crate::panels::repeater::ID),
                 panel("Retype", crate::panels::retype::ID),
+                panel("라벨 검수", crate::panels::inspector::ID),
                 panel("Script Console", crate::panels::script_console::ID),
                 panel("Separations Preview", "separations"),
                 panel("Stroke", "stroke"),

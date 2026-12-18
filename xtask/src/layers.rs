@@ -64,6 +64,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("affinity", Class::Standalone),
     ("scriptcheck", Class::Standalone),
     ("js", Class::Standalone),
+    ("inspector", Class::Standalone),
     ("apischema", Class::Standalone),
     ("plugin-worker", Class::Exempt),
     ("thumbnail-handler", Class::Exempt),

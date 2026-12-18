@@ -48,6 +48,8 @@ pub struct Prefs {
     // General
     /// Arrow-key nudge distance (General → Keyboard Increment), points.
     pub keyboard_increment: f64,
+    /// 라벨 검수 패널: 이 크기(pt)보다 작은 글자를 빨갛게 표시한다.
+    pub inspector_min_pt: f64,
     pub constrain_angle: f64,
     pub corner_radius: f64,
     pub disable_auto_add_delete: bool,
@@ -697,6 +699,7 @@ impl Default for Prefs {
         let s = |v: &str| v.to_string();
         Self {
             keyboard_increment: 1.0,
+            inspector_min_pt: 6.0,
             constrain_angle: 0.0,
             corner_radius: 12.0,
             disable_auto_add_delete: false,

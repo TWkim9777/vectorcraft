@@ -1,4 +1,7 @@
-﻿pub mod compare;
+﻿#![forbid(unsafe_code)]
+#![doc(test(attr(forbid(unsafe_code))))]
+pub mod compare;
+pub mod edit;
 pub mod i18n_ko;
 pub mod markup;
 pub mod tools;
@@ -48,6 +51,7 @@ pub struct DocumentSnapshot {
     pub color_mode: Option<DocColorMode>,
     pub missing_fonts: Vec<String>,
     pub nodes: Vec<InspectableNode>,
+    pub layer_names: Vec<String>,
 }
 
 // 2단계 예비 구조 (1단계에서는 원본 변경 비활성)
@@ -68,7 +72,7 @@ pub struct EditRecord {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ChangeLog {
-    records: Vec<EditRecord>,
+    pub(crate) records: Vec<EditRecord>,
 }
 
 impl ChangeLog {

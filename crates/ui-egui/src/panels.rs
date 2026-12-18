@@ -44,6 +44,7 @@ pub(crate) mod popup_view;
 pub mod preflight;
 pub mod properties;
 pub mod repeater;
+pub mod inspector;
 pub mod retype;
 pub mod script_console;
 pub mod separations;
@@ -636,6 +637,7 @@ pub fn show_icon_panel(app: &mut VectorcraftApp, ui: &mut Ui, id: &str) {
         learn::ID => learn::show(app, ui),
         discover::ID => discover::show(app, ui),
         retype::ID => retype::show(app, ui),
+        inspector::ID => inspector::show(app, ui),
         crate::addons::cleanup::ID => crate::addons::cleanup::show(app, ui),
         crate::addons::color::ID => crate::addons::color::show(app, ui),
         crate::addons::packaging::ID => crate::addons::packaging::show(app, ui),

@@ -145,6 +145,7 @@ macro_rules! p {
 pub const PREF_SPECS: &[PrefSpec] = &[
     // General
     p!("keyboardIncrement", "General", "", "Keyboard Increment", len(0.001, 1296.0, General)),
+    p!("inspectorMinPt", "General", "", "라벨 검수: 기준 글자 크기 (pt)", num(1.0, 200.0, "pt")),
     p!("constrainAngle", "General", "", "Constrain Angle", num(-360.0, 360.0, "°")),
     p!("cornerRadius", "General", "", "Corner Radius", len(0.0, 1296.0, General)),
     p!("pasteOffset", "General", "", "Paste Offset", len(0.0, 1296.0, General)),

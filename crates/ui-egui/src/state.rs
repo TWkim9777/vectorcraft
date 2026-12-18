@@ -355,6 +355,7 @@ pub const ICON_PANELS: &[(&str, &str, &str)] = &[
     (crate::panels::learn::ID, "Learn", "graduation-cap"),
     (crate::panels::discover::ID, "VectorCraft Help…", "search"),
     (crate::panels::retype::ID, "Retype", "type"),
+    (crate::panels::inspector::ID, "라벨 검수", "search"),
     (crate::addons::cleanup::ID, "Artwork Cleanup", "sparkles"),
     (crate::addons::color::ID, "Color Effects", "sun"),
     (crate::addons::packaging::ID, "Fold Lines", "scissors"),
@@ -632,6 +633,9 @@ pub struct UiState {
     /// The Retype panel's list of matching fonts and its sample settings, kept while the app runs.
     #[serde(skip)]
     pub retype: crate::panels::retype::View,
+    /// 라벨 검수 패널 ([`crate::panels::inspector`]).
+    #[serde(skip)]
+    pub inspector: crate::panels::inspector::View,
     /// The tool whose place a Learn tutorial step's link shows (`learn.locateTool`), while its mark
     /// is on screen. Not saved.
     #[serde(skip)]
@@ -1692,6 +1696,7 @@ impl Default for UiState {
             learn: Default::default(),
             discover: Default::default(),
             retype: Default::default(),
+            inspector: Default::default(),
             learn_locate: None,
             learn_practice: Default::default(),
             learn_progress: Default::default(),
