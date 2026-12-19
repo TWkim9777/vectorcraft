@@ -1,19 +1,20 @@
-﻿#ifndef AppVersion
-  #define AppVersion "0.25.3"
+#ifndef AppVersion
+  #define AppVersion "0.25.3-ko.5"
 #endif
 
 [Setup]
 AppId={{8F4C9E21-5B7A-4D19-9E3A-7C2F19777001}
-AppName=VectorCraft 라벨 검수기
+AppName=VectorCraft 한국어판
 AppVersion={#AppVersion}
 AppPublisher=twkim9777
 DefaultDirName={autopf}\VectorCraftInspector
-DefaultGroupName=VectorCraft 라벨 검수기
+DefaultGroupName=VectorCraft 한국어판
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=
 ChangesAssociations=yes
+SetupIconFile=..\..\assets\app-icon\vectorcraft.ico
 OutputDir=..\..\dist
-OutputBaseFilename=VectorCraft-LabelInspector-{#AppVersion}-x64-Setup
+OutputBaseFilename=VectorCraft-Korean-{#AppVersion}-x64-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -26,17 +27,28 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 Source: "..\..\target\release\vectorcraft.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\target\release\fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\..\LICENSE*"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\..\assets\fonts\OFL-*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
-Name: "{autoprograms}\VectorCraft 라벨 검수기"; Filename: "{app}\vectorcraft.exe"
+Name: "{autoprograms}\VectorCraft 한국어판"; Filename: "{app}\vectorcraft.exe"
 
 [Registry]
-Root: HKCU; Subkey: "Software\Classes\VectorCraftInspector.ai"; ValueType: string; ValueName: ""; ValueData: "Adobe Illustrator 라벨 도면 (.ai)"; Flags: uninsdeletekey
+; .ai 더블클릭 바로 열기 연결
+Root: HKCU; Subkey: "Software\Classes\VectorCraftInspector.ai"; ValueType: string; ValueName: ""; ValueData: "Adobe Illustrator 도면 (.ai)"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\VectorCraftInspector.ai\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\vectorcraft.exe"",0"
 Root: HKCU; Subkey: "Software\Classes\VectorCraftInspector.ai\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\vectorcraft.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.ai"; ValueType: string; ValueName: ""; ValueData: "VectorCraftInspector.ai"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.ai\OpenWithProgids"; ValueType: string; ValueName: "VectorCraftInspector.ai"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\VectorCraftInspector\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "VectorCraft 라벨 검수기"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\VectorCraftInspector\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "AI·PDF 라벨 도면 읽기 전용 검수 및 마크업 프로그램"
+
+; .pdf 연결 프로그램 및 더블클릭 열기 등록
+Root: HKCU; Subkey: "Software\Classes\VectorCraftInspector.pdf"; ValueType: string; ValueName: ""; ValueData: "PDF 도면 (.pdf)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\VectorCraftInspector.pdf\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\vectorcraft.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\VectorCraftInspector.pdf\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\vectorcraft.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "VectorCraftInspector.pdf"; ValueData: ""; Flags: uninsdeletevalue
+
+; Windows 10/11 기본 앱 목록 등록
+Root: HKCU; Subkey: "Software\VectorCraftInspector\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "VectorCraft 한국어판"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\VectorCraftInspector\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "AI·PDF 도면 보기, mm 측정 및 라벨 검수 프로그램"
 Root: HKCU; Subkey: "Software\VectorCraftInspector\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ai"; ValueData: "VectorCraftInspector.ai"
-Root: HKCU; Subkey: "Software\VectorCraftInspector\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "VectorCraftInspector.ai"
-Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "VectorCraft 라벨 검수기"; ValueData: "Software\VectorCraftInspector\Capabilities"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\VectorCraftInspector\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "VectorCraftInspector.pdf"
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "VectorCraft 한국어판"; ValueData: "Software\VectorCraftInspector\Capabilities"; Flags: uninsdeletevalue

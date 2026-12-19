@@ -840,6 +840,7 @@ impl VectorcraftApp {
                     && let Some(view) = app.canvas_view()
                 {
                     chrome::isolation_bar(app, ui, view.rect);
+                    crate::quick_tools::draw_mm_ruler_overlay(app, ui, view.rect);
                     crate::language_packs::bar(app, ui, view.rect);
                 }
             });
@@ -939,7 +940,21 @@ impl VectorcraftApp {
             .screen_mode(Bind::given(given))
             .allow_reveal(!self.ui.presenting())
             .body(|ui, cx, app: &mut VectorcraftApp| {
-                panel_docking::show(app, ui, cx.shell().as_ref());
+                if !cfg!(test) && app.ui.quick_tools_mode && !app.ui.presenting() {
+                    if crate::toolbar::shown(&app.ui) {
+                        crate::toolbar::set_shown(app, false);
+                    }
+                    let full = ui.available_rect_before_wrap();
+                    let w = crate::quick_tools::PANEL_WIDTH.min((full.width() * 0.35).max(0.0));
+                    let strip_rect = egui::Rect::from_min_max(full.min, egui::pos2(full.min.x + w, full.max.y));
+                    let dock_rect = egui::Rect::from_min_max(egui::pos2(full.min.x + w, full.min.y), full.max);
+                    crate::quick_tools::show_strip_in(app, ui, strip_rect);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(dock_rect), |ui| {
+                        panel_docking::show(app, ui, cx.shell().as_ref());
+                    });
+                } else {
+                    panel_docking::show(app, ui, cx.shell().as_ref());
+                }
                 crate::place::window_files(app, ui);
             });
         // The shell shows the window's dialogs under these words. Temporary: removed once the craft-libs pin includes

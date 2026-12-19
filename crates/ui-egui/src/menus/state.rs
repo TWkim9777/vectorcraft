@@ -117,6 +117,7 @@ pub fn checked(app: &VectorcraftApp, id: &str, p: &Value) -> Option<bool> {
         "window.quickPenToolbar" => app.ui.quick_pen_bar,
         "window.quickPenToolbar.pin" => app.ui.quick_pen_bar_place.place.pinned,
         "window.learn" => crate::panels::learn::visible(app),
+        "inspector.toggle" => crate::panel_docking::visible(app, crate::panels::inspector::ID),
         "window.panel" => {
             let panel = p.get("panel").and_then(Value::as_str).unwrap_or("");
             normalize_panel(panel).is_some_and(|id| crate::panel_docking::visible(app, id))

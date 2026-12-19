@@ -5,7 +5,6 @@ use serde_json::Value;
 
 use crate::VectorcraftApp;
 
-use craft::ui::dialog::{Alert, HostedAlert};
 #[cfg(not(target_arch = "wasm32"))]
 use craft::update::stack_dialogs::{CheckChoice, UpdateCheckDialog, UpdatePromptDialog};
 #[cfg(not(target_arch = "wasm32"))]
@@ -16,8 +15,8 @@ use craft::update::updater::{Action, Status, Updater};
 /// and logs in the stable app's folders (`%LOCALAPPDATA%\VectorCraft` on Windows), which the
 /// profile fence refuses.
 #[cfg(not(target_arch = "wasm32"))]
-const fn app_updates_allowed_for(identity: crate::os_window::LaunchIdentity) -> bool {
-    crate::os_window::stable_services_for(identity)
+const fn app_updates_allowed_for(_identity: crate::os_window::LaunchIdentity) -> bool {
+    false
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -109,47 +108,13 @@ fn check_dialog() -> UpdateCheckDialog {
     UpdateCheckDialog::new(env!("CARGO_PKG_VERSION"))
 }
 
+pub const KO_RELEASES_URL: &str = "https://github.com/twkim9777/vectorcraft/releases";
+
 pub(crate) fn check(app: &mut VectorcraftApp) -> Result<Value, String> {
-    // PLAN: assumed `VectorcraftApp::dialogs() -> Option<handle>` whose `with(|host: &mut DialogHost| ..)` runs on the host (wg.S1).
-    let dialogs = app.dialogs().ok_or("no window")?;
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let at_start = app.updates_rt.startup_wait.take().is_some();
-        app.updates_rt.startup_done = true;
-        let Some(updater) = app.updates_rt.updater() else {
-            // A nightly's updates are the Launcher's: say so, rather than offer a stable release
-            // that would install over the profile this build has to stay inside.
-            dialogs.with(|h| {
-                // One notice is enough: a second Check while it is open shows nothing new.
-                if !h.is_open::<HostedAlert>() {
-                    h.open(HostedAlert::new(Alert::new(
-                        tl!("VectorCraft Updates").to_string(),
-                        tl!("VectorCraft Nightly's updates come from ArtCraft Launcher.").to_string(),
-                    )));
-                }
-            });
-            return Ok(Value::Null);
-        };
-        // An open result dialog shows the new status itself.
-        dialogs.with(|h| {
-            let _ = h.open_unless_open(check_dialog());
-        });
-        // Read the last installation outcome before `check_now` marks startup as complete.
-        // The manual result replaces the installation notice. A recorded failure remains
-        // available to the update prompt if a release is offered.
-        if at_start {
-            updater.check_at_start();
-        }
-        updater.check_now();
-    }
-    #[cfg(target_arch = "wasm32")]
-    dialogs.with(|h| {
-        h.open(HostedAlert::new(Alert::new(
-            tl!("VectorCraft Updates").to_string(),
-            tl!("Update check is not supported in the web browser.").to_string(),
-        )));
-    });
-    Ok(Value::Null)
+    app.updates_rt.startup_wait = None;
+    app.updates_rt.startup_done = true;
+    app.open_url(KO_RELEASES_URL);
+    Ok(serde_json::json!({ "url": KO_RELEASES_URL }))
 }
 
 /// The window laid out a frame: while the check at start waits in a build that may check, the

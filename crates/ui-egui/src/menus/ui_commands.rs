@@ -1,5 +1,7 @@
 /// UI-level commands: (id, label, shortcut, params doc).
 pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
+    ("inspector.toggle", "라벨 검수 열기/닫기", "", "{} 라벨 검수 보조 패널을 오른쪽 속성 패널 위에 열거나 닫습니다"),
+    ("window.resetKoreanView", "기본 보기 화면으로 되돌리기", "", "{} 왼쪽 자주 쓰는 도구 줄과 오른쪽 속성·레이어 기본 보기 화면으로 되돌립니다"),
     (
         crate::addons::pathtools::corner::COMMAND,
         "Corner Tool",

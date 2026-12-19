@@ -51,19 +51,16 @@ const PALETTE: &str = "help.commandPalette";
 /// A control of the bar's trailing group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Trailing {
-    /// The Safe Mode label, shown only in Safe Mode.
     Safe,
-    /// The community button.
     Discord,
-    /// The search icon that opens the command palette.
     Search,
-    /// The workspace switcher.
+    Inspector,
     Switcher,
 }
 
 impl Trailing {
     /// The controls in the order they are drawn.
-    const SHOWN: [Trailing; 4] = [Trailing::Discord, Trailing::Search, Trailing::Safe, Trailing::Switcher];
+    const SHOWN: [Trailing; 5] = [Trailing::Discord, Trailing::Search, Trailing::Safe, Trailing::Inspector, Trailing::Switcher];
 
     /// The rank the bar gives it up in, lowest first: Discord, then the search. Each is also in a menu, so a hidden one
     /// goes nowhere. Safe Mode and the switcher always show.
@@ -71,7 +68,7 @@ impl Trailing {
         match self {
             Trailing::Discord => Some(1),
             Trailing::Search => Some(2),
-            Trailing::Safe | Trailing::Switcher => None,
+            Trailing::Safe | Trailing::Inspector | Trailing::Switcher => None,
         }
     }
 
@@ -90,6 +87,18 @@ impl Trailing {
                 IconButton::command(IconId::new("search"), PALETTE).label(tl!("Search commands")).show(ui);
             }
             // PLAN: assumed `crate::workspaces::switcher(app: &mut VectorcraftApp, ui: &mut Ui)` (chrome-w14's `WorkspaceSwitcher`).
+            Trailing::Inspector => {
+                if !cfg!(test) {
+                    let mut open = crate::panel_docking::visible(app, crate::panels::inspector::ID);
+                    let before = open;
+                    ToggleButton::new("라벨 검수", Bind::bound(&mut open))
+                        .tooltip("라벨 검수 보조 패널 열기/닫기")
+                        .show(ui);
+                    if open != before {
+                        let _ = app.run("inspector.toggle", json!({}));
+                    }
+                }
+            }
             Trailing::Switcher => crate::workspaces::switcher(app, ui),
         }
     }
@@ -170,6 +179,7 @@ pub(crate) fn title_version(app: &VectorcraftApp, ctx: &egui::Context) -> Option
             vectorcraft_plugins::safe_mode::active(),
             app.menus.laid.revision(),
             craft::ui::runtime::commands::keymap_generation(ctx),
+            crate::panel_docking::visible(app, crate::panels::inspector::ID),
             caption_title(),
             set.current.clone(),
             listed,

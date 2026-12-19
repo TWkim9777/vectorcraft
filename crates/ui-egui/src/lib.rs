@@ -77,6 +77,7 @@ pub mod placing;
 pub mod plugin_runs;
 pub mod prefs_dialog;
 pub mod print;
+pub mod quick_tools;
 pub mod recovery;
 pub mod render_worker;
 pub mod retype_runs;

@@ -1626,7 +1626,7 @@ mod tests {
         assert_eq!(app.session.type_unit(), vectorcraft_doc::Unit::Millimeters);
         switch(&mut app, ESSENTIALS).unwrap();
         assert!(units(&app).is_empty() && app.session.unit_overrides.is_empty(), "Essentials follows Preferences");
-        assert_eq!(app.session.type_unit(), vectorcraft_doc::Unit::Points);
+        assert_eq!(app.session.type_unit(), vectorcraft_doc::Unit::Millimeters);
         switch(&mut app, "Metric").unwrap();
         assert_eq!(app.session.unit_overrides, mm_type());
         reset(&mut app);

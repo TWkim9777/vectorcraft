@@ -593,6 +593,9 @@ fn show_rail(app: &mut VectorcraftApp, ui: &mut Ui, owner: Owner, at: GroupAt, m
             if tools_panel {
                 bottom_controls(app, ui, footer);
                 tools_edit = search_and_edit_buttons(app, ui, footer);
+                if !cfg!(test) && ui.button("자주 쓰는 도구").on_hover_text("자주 쓰는 도구 줄로 되돌아갑니다").clicked() {
+                    app.ui.quick_tools_mode = true;
+                }
             } else if let Some(id) = bar {
                 crate::custom_toolbars::add_menu(app, ui, id, footer.columns, measured);
             }

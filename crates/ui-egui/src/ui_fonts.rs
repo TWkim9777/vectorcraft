@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use craft::ui::fonts::{Family, FontFetcher, I18nScripts, SEMIBOLD, UiFonts};
+use craft::ui::fonts::{CjkRows, Family, FontFetcher, I18nScripts, SEMIBOLD, UiFonts};
 
 use crate::i18n::{Lang, LangExt};
 
@@ -16,7 +16,8 @@ pub fn ui_fonts() -> UiFonts<'static> {
         .craft_faces(&vectorcraft_text::INTERFACE_FACES)
         .craft_faces(&vectorcraft_text::CRAFT_FONTS)
         .family(Family::monospace())
-        .family(Family::named(SEMIBOLD).weight(600));
+        .family(Family::named(SEMIBOLD).weight(600))
+        .cjk_rows(CjkRows::Fit);
     #[cfg(not(target_arch = "wasm32"))]
     {
         fonts.on_demand(Arc::new(craft::ui::fonts::SystemCandidates))

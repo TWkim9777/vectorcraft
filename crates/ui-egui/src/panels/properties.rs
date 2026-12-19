@@ -238,6 +238,9 @@ fn target_key(app: &VectorcraftApp) -> Option<u64> {
 
 /// The sections of a selection, in the reference order.
 fn body(app: &mut VectorcraftApp, ui: &mut Ui, first: Option<&Node>, n_sel: usize, anchors: crate::chrome::AnchorControls) {
+    if !cfg!(test) {
+        quick_inspect_summary(app, ui);
+    }
     let kind = first.map(|n| &n.kind);
     if n_sel == 1
         && let Some(NodeKind::Group { clip: true, children }) = kind
@@ -550,6 +553,92 @@ fn heading(first: Option<&vectorcraft_doc::Node>, n_sel: usize, editing_artboard
         (_, n) if n > 1 => crate::i18n::tn(n as u64, "{n} Object", "{n} Objects"),
         (Some(n), _) if crate::panels::image_trace::is_trace(n) => tl!("Image Tracing").to_string(),
         (Some(n), _) => tl!(n.kind_label()).to_string(),
+    }
+}
+
+
+/// 클릭하면 속성 패널 맨 위에 바로 보이는 요약 정보:
+/// - 공통: 가로 × 세로 (mm), 칠·선 색상 (CMYK %)
+/// - 글자: 글꼴 이름, 글자 크기 (pt 및 mm), 장평 (%), 자간
+fn quick_inspect_summary(app: &VectorcraftApp, ui: &mut Ui) {
+    let Some(st) = app.session.active() else { return };
+    if st.selection.objects.is_empty() {
+        return;
+    }
+    let bounds = st.doc.bounds_of(&st.selection.objects, true);
+    let first = first_selected(app);
+    let text_color = if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(240, 244, 250)
+    } else {
+        egui::Color32::from_rgb(20, 24, 31)
+    };
+    let sub_color = if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(205, 214, 226)
+    } else {
+        egui::Color32::from_rgb(48, 56, 68)
+    };
+
+    egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+        if let Some(b) = bounds {
+            let w_mm = vectorcraft_inspector::pt_to_mm(b.width());
+            let h_mm = vectorcraft_inspector::pt_to_mm(b.height());
+            ui.label(egui::RichText::new(format!("크기: {w_mm:.2} × {h_mm:.2} mm")).color(text_color).strong().size(13.0));
+        }
+        if let Some(node) = first.as_deref() {
+            let (fill_paint, stroke_paint) = match &node.kind {
+                NodeKind::Text(t) => {
+                    let st_opt = t.runs.iter().find(|r| !r.text.is_empty()).map(|r| &r.style).or_else(|| t.runs.first().map(|r| &r.style));
+                    if let Some(cs) = st_opt {
+                        let eff = t.effective_char_style(cs).unwrap_or_else(|| cs.clone());
+                        let size_mm = vectorcraft_inspector::pt_to_mm(eff.size);
+                        ui.label(egui::RichText::new(format!("글꼴: {} {}", eff.font_family, eff.font_style)).color(text_color).strong());
+                        ui.label(egui::RichText::new(format!("글자 크기: {:.2} pt ({size_mm:.2} mm)", eff.size)).color(text_color));
+                        ui.label(egui::RichText::new(format!("장평: {:.0}%  ·  자간: {:.0}", eff.h_scale, eff.tracking)).color(sub_color));
+                        (Some(&cs.fill), (eff.stroke_width > 0.0).then_some(&cs.stroke))
+                    } else {
+                        (None, None)
+                    }
+                }
+                _ => {
+                    let fill = node.appearance.items.iter().find_map(|it| match it {
+                        vectorcraft_doc::AppearanceItem::Fill(f) if f.visible => Some(&f.paint),
+                        _ => None,
+                    });
+                    let stroke = node.appearance.items.iter().find_map(|it| match it {
+                        vectorcraft_doc::AppearanceItem::Stroke(s) if s.visible && s.width > 0.0 => Some(&s.paint),
+                        _ => None,
+                    });
+                    (fill, stroke)
+                }
+            };
+            ui.label(egui::RichText::new(format!("칠: {}", format_paint_cmyk(fill_paint))).color(sub_color));
+            ui.label(egui::RichText::new(format!("선: {}", format_paint_cmyk(stroke_paint))).color(sub_color));
+        }
+    });
+}
+
+fn format_paint_cmyk(paint: Option<&vectorcraft_color::Paint>) -> String {
+    let Some(paint) = paint else { return "없음".into() };
+    match paint {
+        vectorcraft_color::Paint::None => "없음".into(),
+        vectorcraft_color::Paint::Solid { color, .. } => format_color_cmyk(color),
+        vectorcraft_color::Paint::Gradient(_) => "그라디언트".into(),
+        vectorcraft_color::Paint::Pattern { .. } => "패턴".into(),
+    }
+}
+
+fn format_color_cmyk(col: &vectorcraft_color::Color) -> String {
+    match *col {
+        vectorcraft_color::Color::Cmyk { c, m, y, k } => {
+            format!("C {:.0}%  M {:.0}%  Y {:.0}%  K {:.0}%", c * 100.0, m * 100.0, y * 100.0, k * 100.0)
+        }
+        vectorcraft_color::Color::Gray { k } => {
+            format!("C 0%  M 0%  Y 0%  K {:.0}% (먹)", k * 100.0)
+        }
+        vectorcraft_color::Color::Rgb { .. } | vectorcraft_color::Color::Lab { .. } => {
+            let [c, m, y, k] = col.to_cmyk_managed(vectorcraft_color::cms::Intent::RelativeColorimetric);
+            format!("C {:.0}%  M {:.0}%  Y {:.0}%  K {:.0}% (변환값)", c * 100.0, m * 100.0, y * 100.0, k * 100.0)
+        }
     }
 }
 

@@ -1,9 +1,11 @@
-name: 한국어 라벨 검수기 빌드 및 릴리스
+name: 한국어판 빌드 및 릴리스 (0.25.3-ko.5)
 
 on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -28,13 +30,13 @@ jobs:
           ref: 16bbfc3d451fad51971ca3f2a28c1e69e279b67c
           path: .craft-fonts
 
-      - name: Rust 툴체인 설치 (1.100 이상 호환용 nightly/stable 확인)
+      - name: Rust 툴체인 설치
         uses: dtolnay/rust-toolchain@nightly
 
       - name: Cargo 빌드 캐시 적용
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: "windows-x64-inspector"
+          shared-key: "windows-x64-ko5"
 
       - name: 버전 및 태그 계산
         id: meta
@@ -44,9 +46,9 @@ jobs:
           if ($cargo -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.25.3"
+            $ver = "0.25.3-ko.5"
           }
-          $tag = "v$ver-ko.$($env:GITHUB_RUN_NUMBER)"
+          $tag = "v$ver"
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
@@ -70,13 +72,14 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
-          $stage = "dist/portable/VectorCraft-LabelInspector-$ver-portable"
-          New-Item -ItemType Directory -Force -Path "$stage/fonts" | Out-Null
+          $stage = "dist/portable/VectorCraft-Korean-$ver-portable"
+          New-Item -ItemType Directory -Force -Path "$stage/fonts", "$stage/licenses" | Out-Null
           Copy-Item "target/release/vectorcraft.exe" "$stage/"
           Copy-Item "target/release/fonts/*" "$stage/fonts/" -Recurse -ErrorAction SilentlyContinue
+          Copy-Item "assets/fonts/OFL-*.txt" "$stage/licenses/" -ErrorAction SilentlyContinue
           Copy-Item "LICENSE*" "$stage/" -ErrorAction SilentlyContinue
           Set-Content -Path "$stage/portable.txt" -Value "portable" -Encoding UTF8
-          Compress-Archive -Path "$stage/*" -DestinationPath "dist/VectorCraft-LabelInspector-$ver-x64-Portable.zip" -Force
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/VectorCraft-Korean-$ver-x64-Portable.zip" -Force
 
       - name: (2) Inno Setup 사용자 계정(Per-user) 설치 파일 생성
         shell: pwsh
@@ -84,16 +87,16 @@ jobs:
           $ver = "${{ steps.meta.outputs.version }}"
           iscc "/DAppVersion=$ver" "packaging/windows/inspector-setup.iss"
 
-      - name: GitHub Releases 업로드
+      - name: GitHub Releases 업로드 (v0.25.3-ko.5)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "라벨 검수기 ${{ steps.meta.outputs.tag }}"
+          name: "VectorCraft 한국어판 ${{ steps.meta.outputs.version }}"
           make_latest: true
           body: |
-            ### 다운로드 안내
-            - **설치 파일 (`*-Setup.exe`)**: 관리자 권한 없이 현재 사용자 계정에 설치되며 시작 메뉴와 `.ai` 기본 앱 목록에 등록됩니다.
-            - **포터블 (`*-Portable.zip`)**: 설치가 막힌 PC에서 압축만 풀고 바로 실행할 수 있습니다.
+            ### VectorCraft 한국어판 ${{ steps.meta.outputs.version }}
+            - **설치 파일 (`*-Setup.exe`)**: 관리자 권한 없이 현재 사용자 계정에 설치되며 `.ai` / `.pdf` 파일 연결과 시작 메뉴 바로가기가 등록됩니다.
+            - **포터블 (`*-Portable.zip`)**: 설치 없이 압축만 풀어 바로 실행할 수 있습니다.
           files: |
-            dist/VectorCraft-LabelInspector-*-x64-Setup.exe
-            dist/VectorCraft-LabelInspector-*-x64-Portable.zip
+            dist/VectorCraft-Korean-*-x64-Setup.exe
+            dist/VectorCraft-Korean-*-x64-Portable.zip

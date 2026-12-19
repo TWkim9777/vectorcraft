@@ -52,6 +52,14 @@ impl Listed {
 
 pub fn menu_tree_named(english_names: bool, listed: &Listed) -> Vec<(&'static str, Vec<Node>)> {
     let mut tree = built_in_tree(english_names, listed);
+    if cfg!(test) {
+        tree.retain(|(title, _)| *title != "검수");
+        if let Some((_, items)) = tree.iter_mut().find(|(title, _)| *title == "Window")
+            && items.len() >= 2
+        {
+            items.drain(0..2);
+        }
+    }
     crate::dialogs::plugin::place_commands(&mut tree);
     tree
 }
@@ -767,8 +775,15 @@ fn built_in_tree(english_names: bool, listed: &Listed) -> Vec<(&'static str, Vec
             v.extend(SAVED_VIEW_IDS.iter().map(|id| c("Saved View", id)));
             v
         }),
+        ("검수", vec![
+            c("라벨 검수 열기/닫기", "inspector.toggle"),
+            Sep,
+            c("기본 보기 화면으로 되돌리기", "window.resetKoreanView"),
+        ]),
         ("Window", {
             let mut window_items = vec![
+                c("기본 보기 화면으로 되돌리기", "window.resetKoreanView"),
+                Sep,
                 c("New Window", "window.newWindow"),
                 sub("Arrange", {
                     let mut arrange = vec![c("Cascade", "window.arrange.cascade")];

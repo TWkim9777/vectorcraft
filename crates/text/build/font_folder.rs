@@ -48,6 +48,9 @@ pub const BUNDLED_DIR: &str = "bundled";
 /// The `assets/fonts` faces the folder holds, in the order the font database loads them after
 /// `SourceSans3-Regular.ttf`, which desktop builds still compile in.
 pub const BUNDLED_FONTS: &[&str] = &[
+    "Pretendard-Regular.otf",
+    "Pretendard-Medium.otf",
+    "Pretendard-SemiBold.otf",
     "SourceSans3-Semibold.ttf",
     "SourceSans3-Bold.ttf",
     "SourceSans3-It.ttf",
@@ -59,7 +62,8 @@ pub const BUNDLED_FONTS: &[&str] = &[
 ];
 
 /// The license files of [`BUNDLED_FONTS`], from `assets/fonts`.
-pub const BUNDLED_LICENSES: &[&str] = &["OFL-SourceSans3.txt", "OFL-SourceSerif4.txt", "OFL-Inter.txt", "OFL-JetBrainsMono.txt"];
+pub const BUNDLED_LICENSES: &[&str] = &[
+    "OFL-Pretendard.txt","OFL-SourceSans3.txt", "OFL-SourceSerif4.txt", "OFL-Inter.txt", "OFL-JetBrainsMono.txt"];
 
 /// The path of `file` (one of [`BUNDLED_FONTS`] or [`BUNDLED_LICENSES`]) in the folder.
 pub fn bundled_path(file: &str) -> String {

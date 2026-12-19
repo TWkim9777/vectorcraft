@@ -92,6 +92,31 @@ pub fn edited_path(original: &Path, exists: &dyn Fn(&Path) -> bool) -> Result<Pa
     Err(crate::i18n_ko::KoStrings::ERR_SAVE_FORMAT)
 }
 
+
+/// `.vectorcraft`를 비롯해 어떤 원본 파일에서 열었든 지정한 형식(`"ai"` 또는 `"pdf"`)의 `_수정` 새 파일 경로를 돌려준다.
+/// 원본이 `.ai`나 `.pdf`이면 기본적으로 원래 확장자를 따르고, `.vectorcraft`이면 `preferred_ext`(`"ai"` 또는 `"pdf"`)로 저장한다.
+pub fn edited_path_as(original: &Path, preferred_ext: &str, exists: &dyn Fn(&Path) -> bool) -> Result<PathBuf, &'static str> {
+    let orig_ext = original.extension().and_then(|e| e.to_str()).map(str::to_lowercase);
+    let ext = match orig_ext.as_deref() {
+        Some("ai") => "ai",
+        Some("pdf") => "pdf",
+        Some("vectorcraft" | "drawcraft" | "vctemplate" | "svg") => {
+            if preferred_ext.eq_ignore_ascii_case("ai") { "ai" } else { "pdf" }
+        }
+        _ => return Err(crate::i18n_ko::KoStrings::ERR_SAVE_FORMAT),
+    };
+    let stem = original.file_stem().and_then(|s| s.to_str()).ok_or(crate::i18n_ko::KoStrings::ERR_SAVE_FORMAT)?;
+    let dir = original.parent().unwrap_or_else(|| Path::new(""));
+    for n in 1..1000u32 {
+        let tag = if n == 1 { String::new() } else { n.to_string() };
+        let candidate = dir.join(format!("{stem}_수정{tag}.{ext}"));
+        if candidate != original && !exists(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err(crate::i18n_ko::KoStrings::ERR_SAVE_FORMAT)
+}
+
 impl ChangeLog {
     /// 수정 한 건을 목록 끝에 남긴다.
     pub fn push_replace(&mut self, timestamp: String, node_id: u64, before: String, after: String) {
@@ -210,5 +235,11 @@ mod tests {
         assert!(verify_saved(&a, &a.clone()).is_empty());
         let b = Fingerprint { layer_names: vec![], color_mode: Some(DocColorMode::Rgb), width_mm: 101.0, ..a.clone() };
         assert_eq!(verify_saved(&a, &b).len(), 3);
+    }
+    #[test]
+    fn vectorcraft_file_exports_to_chosen_edited_format() {
+        let vc = Path::new("C:/a/샘플.vectorcraft");
+        assert_eq!(edited_path_as(vc, "ai", &|_| false).unwrap(), Path::new("C:/a/샘플_수정.ai"));
+        assert_eq!(edited_path_as(vc, "pdf", &|_| false).unwrap(), Path::new("C:/a/샘플_수정.pdf"));
     }
 }

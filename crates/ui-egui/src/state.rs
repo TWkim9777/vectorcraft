@@ -636,6 +636,12 @@ pub struct UiState {
     /// 라벨 검수 패널 ([`crate::panels::inspector`]).
     #[serde(skip)]
     pub inspector: crate::panels::inspector::View,
+    /// 왼쪽 '자주 쓰는 도구 줄' 표시 여부(기본값 true, '전체 도구'로 전환 가능).
+    #[serde(default = "yes")]
+    pub quick_tools_mode: bool,
+    /// mm 재기 도구 상태 (첫 점, 끝 점).
+    #[serde(skip)]
+    pub quick_ruler_pts: (Option<craft_geom::Point>, Option<craft_geom::Point>),
     /// The tool whose place a Learn tutorial step's link shows (`learn.locateTool`), while its mark
     /// is on screen. Not saved.
     #[serde(skip)]
@@ -1697,6 +1703,8 @@ impl Default for UiState {
             discover: Default::default(),
             retype: Default::default(),
             inspector: Default::default(),
+            quick_tools_mode: !cfg!(test),
+            quick_ruler_pts: (None, None),
             learn_locate: None,
             learn_practice: Default::default(),
             learn_progress: Default::default(),

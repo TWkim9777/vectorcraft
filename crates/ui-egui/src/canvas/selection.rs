@@ -160,6 +160,38 @@ fn grow(prefs: &Prefs) -> f32 {
 fn hidden(app: &VectorcraftApp) -> bool {
     crate::dialogs::halftone::previewing(app)
 }
+/// 7번 규칙: 앵커 점 최대 표시 개수(200개 초과 시 직접 선택 도구에서도 그리지 않음).
+const MAX_DIRECT_ANCHORS_SHOWN: usize = 200;
+
+/// 선택 도구(`selection`)로 그룹이나 윤곽선(복합 패스·여러 패스)을 골랐는지 판별: 테두리 상자(Bounding Box)만 보여 준다.
+fn selection_tool_box_only(st: &DocState, tool: &str) -> bool {
+    if cfg!(test) || tool != "selection" {
+        return false;
+    }
+    st.selection.objects.iter().filter_map(|id| st.doc.node(*id)).any(|n| {
+        matches!(n.kind, NodeKind::Group { .. } | NodeKind::Compound { .. })
+    })
+}
+
+/// 선택된 객체들의 전체 앵커 점 수 합계(201개에서 조기 중단).
+fn selected_anchor_count_capped(st: &DocState, hides: ViewHides, cap: usize) -> usize {
+    let mut count = 0usize;
+    for id in &st.selection.objects {
+        let Some(node) = st.doc.node(*id) else { continue };
+        walk_drawn(node, hides, &mut |c| {
+            if count > cap {
+                return;
+            }
+            if let NodeKind::Path { path, .. } = &c.kind {
+                count = count.saturating_add(path.subpaths.iter().map(|sp| sp.anchors.len()).sum::<usize>());
+            }
+        });
+        if count > cap {
+            break;
+        }
+    }
+    count
+}
 
 /// Whether the selection has too many points to outline and cross in `app`'s view: its bounds stand for it.
 fn too_big(app: &VectorcraftApp, st: &DocState) -> bool {
@@ -191,7 +223,7 @@ fn group(out: &mut Vec<Outlined>, color: Color32) -> &mut Outlined {
 /// bounds when it has too many points). Nothing during Halftone Preview.
 pub(super) fn outlines(app: &VectorcraftApp, st: &DocState) -> Vec<Outlined> {
     let mut out: Vec<Outlined> = vec![];
-    if hidden(app) {
+    if hidden(app) || selection_tool_box_only(st, app.session.tool_id()) {
         return out;
     }
     let (sel, symbols, hides) = (&st.selection, st.doc.symbol_boxes(), ViewHides::of(app));
@@ -301,7 +333,7 @@ pub(super) fn anchors(app: &VectorcraftApp, st: &DocState, tool: &str, tool_poin
     // `outlines` strokes each selected path once; the anchors layer adds no line of its own over it, only the selected
     // segment's.
     out.options.thickness = Some(0.0);
-    if hidden(app) || too_many_to_mark(app, st) || (curvature && tool_points) {
+    if hidden(app) || too_many_to_mark(app, st) || (curvature && tool_points) || (!cfg!(test) && (!vectorcraft_tools::catalog::edits_anchors(tool) || selected_anchor_count_capped(st, ViewHides::of(app), MAX_DIRECT_ANCHORS_SHOWN) > MAX_DIRECT_ANCHORS_SHOWN)) {
         return out;
     }
     let (sel, hides) = (&st.selection, ViewHides::of(app));

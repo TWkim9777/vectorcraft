@@ -49,7 +49,7 @@ pub(crate) const PANEL_MIN_WIDTH: f32 = 220.0;
 /// Appearance needs room for the row label beside its swatch and stroke weight, including the spaces between them.
 pub(crate) const APPEARANCE_MIN_WIDTH: f32 = 232.0;
 /// The panels that show rows of a list above a footer of buttons.
-pub(crate) const LIST_PANELS: &[&str] = &["swatches", "appearance", "artboards", "history", "variables"];
+pub(crate) const LIST_PANELS: &[&str] = &["inspector", "properties", "layers", "swatches", "appearance", "artboards", "history", "variables"];
 /// The least body height of a [`LIST_PANELS`] panel, docked or floating: room for its footer and a few rows. This is
 /// VectorCraft's own value. A dock column whose groups need more height than it has scrolls them.
 pub(crate) const LIST_PANEL_MIN_HEIGHT: f32 = 160.0;
@@ -185,10 +185,66 @@ fn rail_owner_among(toolbars: impl Iterator<Item = u32>, id: &str) -> Option<Own
         .find(|owner| owner.panel() == id)
 }
 
+/// 한국어 검수판 기본 "보기" 화면: 오른쪽에 속성(위)·레이어(아래)만 두고(경계 드래그로 높이 조절 가능),
+/// 라벨 검수를 비롯한 나머지 패널은 모두 닫아 둔다(윈도우 메뉴나 라벨 검수 버튼으로 언제든 열기 가능).
+pub(crate) fn korean_view_workspace() -> Workspace<String> {
+    use craft::behavior::dock::Location;
+    let columns = vec![Column::new(vec![
+        Group::new(vec!["properties".to_owned()], 0),
+        Group::new(vec!["layers".to_owned()], 0),
+    ])];
+    let tools = Column::new(vec![Group::new(vec![crate::toolbar::TOOLS.to_owned()], 0)]).with_steps(1);
+    let centre = Node::split(Axis::X, BESIDE_DOCK, Node::tabs(vec![CANVAS.to_owned()], 0), Node::dock(DockEdge::End, columns));
+    let root = Node::split(Axis::X, BESIDE_DOCK, Node::dock(DockEdge::Start, vec![tools]), centre);
+    let mut hidden: Vec<(String, Location<String>)> = Vec::new();
+    for (id, _) in crate::state::all_panels() {
+        if id != "properties" && id != "layers" {
+            hidden.push((id.to_owned(), Location::new(Some("properties".to_owned()), DockPlacement::tab(None))));
+        }
+    }
+    Workspace::from_parts(Layout::new(Some(root), Vec::new()), hidden, Vec::new())
+}
+
+/// 윈도우 › 기본 보기 화면으로 되돌리기
+pub(crate) fn reset_korean_view_layout(app: &mut VectorcraftApp) -> Result<Value, String> {
+    app.ui.open_panel = None;
+    app.ui.quick_tools_mode = true;
+    Arc::make_mut(&mut app.ui.dock_workspace).replace(korean_view_workspace());
+    settle(app);
+    show_panels(app);
+    if crate::toolbar::shown(&app.ui) {
+        crate::toolbar::set_shown(app, false);
+    }
+    Ok(json!({ "reset": "koreanView" }))
+}
+
+/// 오른쪽 위 "라벨 검수" 버튼 및 검수 메뉴 토글: 열면 오른쪽 속성 패널 위에 크게 붙이고, 열려 있으면 닫는다.
+pub(crate) fn toggle_inspector_above_properties(app: &mut VectorcraftApp) -> Result<Value, String> {
+    let id = crate::panels::inspector::ID;
+    if visible(app, id) {
+        return shared_command(app, "window.panel.close", &json!({ "panel": id }));
+    }
+    show_panels(app);
+    let anchor = if layout_of(&app.ui).contains(&"properties".to_owned()) {
+        Some("properties")
+    } else if layout_of(&app.ui).contains(&"layers".to_owned()) {
+        Some("layers")
+    } else {
+        None
+    };
+    match anchor {
+        Some(target) => float_or_dock(app, "window.panel.dock", &json!({ "panel": id, "above": target })),
+        None => place_panel(app, id),
+    }
+}
+
 /// The workspace a fresh window starts with: the Tools rail one column wide at the start edge, the
 /// canvas, and at the end edge the Properties · Layers · Libraries column and the icon column.
 /// Each of `fronts` comes to the front of the group that holds it.
 pub(crate) fn default_workspace(fronts: &[&str]) -> Workspace<String> {
+    if !cfg!(test) && fronts.is_empty() {
+        return korean_view_workspace();
+    }
     builtin_workspace(fronts, 1)
 }
 
@@ -457,6 +513,8 @@ fn first_dock_panel(layout: &Layout<String>, except: &str) -> Option<String> {
 /// `window.collapseDock`, and the shared panel commands. Workspaces stay [`crate::workspaces`]'.
 pub(crate) fn command(app: &mut VectorcraftApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
     Some(match id {
+        "window.resetKoreanView" => reset_korean_view_layout(app),
+        "inspector.toggle" => toggle_inspector_above_properties(app),
         "window.panel" => show_panel(app, params),
         "window.collapseDock" => crate::menus::opt_bool(params, "collapsed").and_then(|c| collapse_dock(app, c)),
         "window.panels.peek" => peek::command(app, params),

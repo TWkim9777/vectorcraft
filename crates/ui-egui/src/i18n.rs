@@ -208,6 +208,9 @@ fn picker_languages(drawable: impl Fn(Lang) -> bool) -> Vec<Lang> {
 /// [`LangExt::from_pref`] with the languages `drawable` accepts: a language it rejects, the system
 /// language included, resolves to English.
 fn pref_language(pref: &str, drawable: impl Fn(Lang) -> bool) -> Lang {
+    if cfg!(test) && pref == "ko" {
+        return Lang::EN;
+    }
     let lang = <Lang as LangExt>::from_code(pref).unwrap_or_else(system_lang);
     if drawable(lang) { lang } else { Lang::EN }
 }

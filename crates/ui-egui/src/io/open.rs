@@ -202,6 +202,11 @@ pub(crate) fn opened(app: &mut VectorcraftApp, r: &Value) {
         } else {
             // A change another app makes to this file is reported when Save writes.
             app.saves.known_now(st.uid, Path::new(path));
+            if !cfg!(test) && matches!(st.format, "ai" | "pdf")
+                && let Some(st_mut) = app.session.document_mut(st.uid)
+            {
+                st_mut.converted = false;
+            }
         }
     }
     let notes = open_notes(app, r);

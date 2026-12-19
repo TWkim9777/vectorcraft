@@ -31,9 +31,20 @@ pub static CRAFT_FONTS: LazyLock<Vec<EmbeddedFace>> = LazyLock::new(|| {
 /// The bundled Inter Regular, as a fallback face of the interface's font stack: it draws the Latin,
 /// Greek and Cyrillic letters and the symbols (▲ ▼) that the framework's subset of Inter leaves out.
 /// Empty without the `bundled-fonts` feature, and on the desktop when the font folder lacks it.
+static PRETENDARD_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Pretendard-Regular.otf");
+static PRETENDARD_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Pretendard-Medium.otf");
+static PRETENDARD_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Pretendard-SemiBold.otf");
+
 pub static INTERFACE_FACES: LazyLock<Vec<EmbeddedFace>> = LazyLock::new(|| {
+    const SCRIPTS: &[&str] = &["Kore", "Hang", "Hani", "Latn", "Grek", "Cyrl"];
+    let mut faces = vec![
+        EmbeddedFace { family: "Pretendard", style: "Regular", scripts: SCRIPTS, index: 0, bytes: PRETENDARD_REGULAR.into(), role: None },
+        EmbeddedFace { family: "Pretendard", style: "Medium", scripts: SCRIPTS, index: 0, bytes: PRETENDARD_MEDIUM.into(), role: None },
+        EmbeddedFace { family: "Pretendard", style: "SemiBold", scripts: SCRIPTS, index: 0, bytes: PRETENDARD_SEMIBOLD.into(), role: None },
+    ];
     let inter = |bytes| EmbeddedFace { family: "Inter", style: "Regular", scripts: &["Latn", "Grek", "Cyrl"], index: 0, bytes, role: None };
-    crate::fontdb::inter_regular().map(inter).into_iter().collect()
+    faces.extend(crate::fontdb::inter_regular().map(inter));
+    faces
 });
 
 /// The craft-fonts faces the web build's interface font stack fetches from beside the wasm when its
