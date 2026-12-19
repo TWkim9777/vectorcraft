@@ -195,7 +195,7 @@ fn unsaved_close_status(app: &VectorcraftApp, doc: &DocState) -> String {
     if app.ui.svg_source_editor.dirty_for(doc.uid) {
         return tl!("The document is still open because its SVG Source draft is unsaved. Open SVG Source to review the draft.").to_owned();
     }
-    format!("{}: not saved, so not closed", doc.title())
+    format!("{}: 저장되지 않아 닫지 않았습니다", doc.title())
 }
 
 /// Reads the answer to the open question and carries the operation on. An error stops the
@@ -830,7 +830,7 @@ mod tests {
         assert_eq!(copies(&store), 1);
         let written = json!({ "path": "/docs/a.vectorcraft", "format": "vectorcraft" });
         let e = close_if_saved(&mut app, 0, None, &written).unwrap_err();
-        assert_eq!(e, "Untitled-1: not saved, so not closed");
+        assert_eq!(e, "Untitled-1: 저장되지 않아 닫지 않았습니다");
         assert_eq!((docs(&app), copies(&store)), (1, 1));
         // Once the file is written, the same reply closes it.
         app.run("file.save", json!({ "path": "/docs/a.vectorcraft" })).unwrap();
@@ -877,7 +877,7 @@ mod tests {
             assert_eq!(dirty, vec![true, true]);
             assert!(app.closing.is_none() && !question_open(&app));
             if background {
-                assert!(app.ui.status.ends_with(": not saved, so not closed"), "{}", app.ui.status);
+                assert!(app.ui.status.ends_with(": 저장되지 않아 닫지 않았습니다"), "{}", app.ui.status);
             } else {
                 assert_eq!(app.ui.status, "disk full");
             }

@@ -439,7 +439,7 @@ fn apply_record(ui: &mut UiState, w: &WorkspaceRecord) {
         crate::state::sanitize_toolbar_pos(&mut ui.control_bar_float_pos);
     }
     ui.control_bar_hidden_groups = w.control_bar_hidden_groups.clone();
-    ui.view.rulers = w.rulers;
+    // rulers_preserved_ko5
     ui.toolbar_compact = w.toolbar_compact;
     ui.toolbar_advanced = w.toolbar_advanced;
     ui.task_bar = w.task_bar;

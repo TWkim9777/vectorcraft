@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 #![doc(test(attr(forbid(unsafe_code))))]
 pub mod compare;
 pub mod edit;
@@ -83,4 +83,22 @@ impl ChangeLog {
     pub fn records(&self) -> &[EditRecord] {
         &self.records
     }
+}
+
+/// 윤곽선(아웃라인) 영역 높이(mm)로부터 예상 글자 크기(pt)를 계산한다.
+/// 라벨 인쇄 기준 대략적인 캡/한글 높이 비율(0.72)을 반영한 추정치다.
+pub fn estimated_outlined_pt(height_mm: f64) -> f64 {
+    let pt = height_mm * 2.8346456692913385;
+    (pt / 0.72).max(0.0)
+}
+
+/// 추후 OCR 엔진 연결을 위한 보조 구조체(현재는 로컬 크레이트 의존성 없이 자리만 마련).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OcrCandidate {
+    pub text: String,
+    pub confidence_pct: u8,
+}
+
+pub fn ocr_candidate_stub() -> Option<OcrCandidate> {
+    None
 }

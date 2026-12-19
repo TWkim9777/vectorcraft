@@ -84,6 +84,14 @@ pub fn show_strip_in(app: &mut VectorcraftApp, ui: &mut Ui, strip_rect: Rect) {
             });
 
             ui.separator();
+                ui.separator();
+                let ruler_on = app.ui.view.rulers;
+                if ui.add(egui::Button::new(RichText::new(if ruler_on { "눈금자: 켜짐" } else { "눈금자: 꺼짐" }).color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).clicked() { let _ = app.run("view.rulers", json!({})); }
+                if ui.add(egui::Button::new(RichText::new("라벨 크기 (mm)").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).clicked() { let _ = app.run("view.fitArtboard", json!({})); }
+                if ui.add(egui::Button::new(RichText::new("AI 저장").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).clicked() { let _ = app.run("file.saveAs", json!({ "format": "ai" })); }
+                if ui.add(egui::Button::new(RichText::new("PDF 저장").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).clicked() { let _ = app.run("file.export.pdf", json!({})); }
+                if ui.add(egui::Button::new(RichText::new("다른 이름으로 저장").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).clicked() { let _ = app.run("file.saveAs", json!({})); }
+
 
             let all_btn = egui::Button::new(RichText::new("🧰  전체 도구").color(fg).size(12.5)).min_size(vec2(btn_w, 30.0));
             if ui.add(all_btn).on_hover_text("전체 도구 모음으로 전환합니다").clicked() {

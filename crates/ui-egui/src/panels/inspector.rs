@@ -13,7 +13,7 @@ use vectorcraft_engine::DocState;
 use vectorcraft_inspector::compare::{BarcodeCheckResult, decode_barcode_from_render, diff_rendered_revisions};
 use vectorcraft_inspector::i18n_ko::KoStrings;
 use vectorcraft_inspector::tools::{TextInspectionStatus, find_small_text_nodes, inspect_node};
-use vectorcraft_inspector::{DocColorMode, DocumentSnapshot, InspectableKind, InspectableNode, pt_to_mm};
+use vectorcraft_inspector::{DocColorMode, DocumentSnapshot, InspectableKind, InspectableNode, estimated_outlined_pt, pt_to_mm};
 use vectorcraft_render::encode::{RasterExportOptions, RasterFormat};
 
 use crate::VectorcraftApp;
@@ -73,24 +73,13 @@ pub struct View {
     compare_with: Option<u64>,
     compare: Option<Result<CompareReport, String>>,
     barcode: Option<Result<BarcodeReport, String>>,
+    pub include_outlined_estimate: bool,
     edit: edit::State,
 }
 
 /// 배경 대비 4.5:1 이상을 보장하는 기본 본문 색·보조 색·경고 빨강을 돌려준다.
 pub(super) fn high_contrast_colors(ui: &Ui) -> (Color32, Color32, Color32) {
-    if ui.visuals().dark_mode {
-        (
-            Color32::from_rgb(242, 245, 250),
-            Color32::from_rgb(206, 214, 226),
-            Color32::from_rgb(255, 118, 118),
-        )
-    } else {
-        (
-            Color32::from_rgb(18, 22, 29),
-            Color32::from_rgb(52, 60, 72),
-            Color32::from_rgb(185, 28, 28),
-        )
-    }
+    if ui.visuals().dark_mode { (Color32::from_rgb(244, 247, 252), Color32::from_rgb(212, 220, 232), Color32::from_rgb(255, 176, 156)) } else { (Color32::from_rgb(18, 22, 29), Color32::from_rgb(52, 60, 72), Color32::from_rgb(166, 38, 38)) }
 }
 
 /// 제목 옆에 ⓘ 아이콘을 붙여 마우스를 올렸을 때만 설명이 뜨게 한다.
@@ -304,7 +293,7 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
 
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match tab {
         Tab::Selection => selection_tab(app, ui, &snap, min_pt),
-        Tab::SmallText => action = small_text_tab(ui, &snap, min_pt),
+        Tab::SmallText => action = small_text_tab(app, ui, &snap, min_pt),
         Tab::Compare => action = compare_tab(app, ui, &snap, uid),
         Tab::Barcode => barcode_tab(app, ui, &snap),
         Tab::Edit => edit::show(app, ui, &snap),
@@ -362,7 +351,7 @@ fn selection_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot,
     }
 }
 
-fn small_text_tab(ui: &mut Ui, snap: &DocumentSnapshot, min_pt: f64) -> Option<Action> {
+fn small_text_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot, min_pt: f64) -> Option<Action> {
     let (fg, _, red) = high_contrast_colors(ui);
     label_with_info(
         ui,
@@ -377,11 +366,34 @@ fn small_text_tab(ui: &mut Ui, snap: &DocumentSnapshot, min_pt: f64) -> Option<A
             action = Some(Action::SetMin(v));
         }
     });
+    let mut include_outlined = app.ui.inspector.include_outlined_estimate;
+    if ui
+        .checkbox(&mut include_outlined, RichText::new("윤곽선(아웃라인) 예상 크기도 포함").color(fg))
+        .on_hover_text("곡선 높이로 추정한 pt가 기준 미만인 항목도 함께 표시합니다 (OCR 복원 전 단계)")
+        .changed()
+    {
+        app.ui.inspector.include_outlined_estimate = include_outlined;
+    }
     let small = find_small_text_nodes(snap, min_pt);
-    if small.is_empty() {
+    let outlined_small: Vec<&InspectableNode> = if include_outlined {
+        snap.nodes
+            .iter()
+            .filter(|n| matches!(n.kind, InspectableKind::OutlinedOrVectorPath))
+            .filter(|n| {
+                let h_mm = pt_to_mm((n.bounds_pt[3] - n.bounds_pt[1]).abs());
+                let est_pt = estimated_outlined_pt(h_mm);
+                est_pt > 0.5 && est_pt < min_pt
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    if small.is_empty() && outlined_small.is_empty() {
         ui.label(RichText::new(format!("{min_pt:.1} pt보다 작은 글자가 없습니다.")).color(fg));
     } else {
-        ui.label(RichText::new(format!("기준({min_pt:.1} pt) 미만 글자 {}곳 — 누르면 해당 위치로 이동", small.len())).color(red).strong());
+        let total = small.len() + outlined_small.len();
+        ui.label(RichText::new(format!("기준({min_pt:.1} pt) 미만 글자 {total}곳 — 누르면 해당 위치로 이동")).color(red).strong());
         egui::Grid::new("small_text_table").striped(true).num_columns(3).spacing([10.0, 6.0]).show(ui, |ui| {
             ui.label(RichText::new("크기").color(fg).strong());
             ui.label(RichText::new("레이어").color(fg).strong());
@@ -396,6 +408,16 @@ fn small_text_tab(ui: &mut Ui, snap: &DocumentSnapshot, min_pt: f64) -> Option<A
                     }
                     ui.end_row();
                 }
+            }
+            for n in outlined_small {
+                let h_mm = pt_to_mm((n.bounds_pt[3] - n.bounds_pt[1]).abs());
+                let est_pt = estimated_outlined_pt(h_mm);
+                ui.label(RichText::new(format!("약 {est_pt:.1} pt")).color(red).strong());
+                ui.label(RichText::new(&n.layer_name).color(fg));
+                if ui.button(RichText::new(format!("[윤곽선 추정 {:.1}mm]", h_mm)).color(red)).clicked() {
+                    action = Some(Action::Focus { node_id: Some(n.node_id), bounds_pt: Some(n.bounds_pt) });
+                }
+                ui.end_row();
             }
         });
     }
@@ -434,7 +456,7 @@ fn compare_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot, u
     match &app.ui.inspector.compare {
         Some(Ok(rep)) => {
             if rep.outline_note {
-                ui.label(RichText::new(KoStrings::TEXT_DIFF_OUTLINE_WARN).color(sub));
+                ui.label(RichText::new("ⓘ 윤곽선 안내").color(sub)).on_hover_text(KoStrings::TEXT_DIFF_OUTLINE_WARN);
             }
             ui.separator();
             ui.label(RichText::new(format!("1) 바뀐 글자 ({}건)", rep.text_rows.len())).color(fg).strong());
@@ -583,13 +605,13 @@ fn run_compare_in_memory(app: &VectorcraftApp, snap_a: &DocumentSnapshot, other_
         }
         let img_a = render_doc_region_rgba(&cur.doc, ra, 72.0)?;
         let img_b = render_doc_region_rgba(&other.doc, rb, 72.0)?;
-        for reg in diff_rendered_revisions(&img_a, &img_b, 36).into_iter().take(25) {
+        for reg in diff_rendered_revisions(&img_a, &img_b, 72).into_iter().take(8) {
             let x0 = ra.x0 + f64::from(reg.x_px);
             let y0 = ra.y0 + f64::from(reg.y_px);
             let x1 = x0 + f64::from(reg.width_px);
             let y1 = y0 + f64::from(reg.height_px);
             geom_rows.push(GeomDiffRow {
-                label: format!("도형·윤곽선 변경 영역 #{}", reg.index),
+                label: format!("변경 구역 요약 #{}", reg.index),
                 detail_mm: format!(
                     "위치 ({:.1}, {:.1}) mm · 영역 {:.1}×{:.1} mm",
                     pt_to_mm(x0 - ra.x0),
