@@ -10,7 +10,7 @@ pub const PANEL_WIDTH: f32 = 154.0;
 
 /// 주어진 `strip_rect` 안에 왼쪽 자주 쓰는 도구 줄을 그린다.
 pub fn show_strip_in(app: &mut VectorcraftApp, ui: &mut Ui, strip_rect: Rect) {
-    let dark = ui.visuals().dark_mode;
+    let pc = ui.visuals().panel_fill; let dark = (0.2126 * pc.r() as f32 + 0.7152 * pc.g() as f32 + 0.0722 * pc.b() as f32) < 128.0 || ui.visuals().dark_mode;
     let bg = if dark { Color32::from_rgb(34, 37, 44) } else { Color32::from_rgb(244, 246, 250) };
     let border = if dark { Color32::from_rgb(62, 68, 80) } else { Color32::from_rgb(206, 212, 222) };
     let fg = if dark { Color32::from_rgb(242, 245, 250) } else { Color32::from_rgb(20, 24, 31) };
@@ -87,7 +87,22 @@ pub fn show_strip_in(app: &mut VectorcraftApp, ui: &mut Ui, strip_rect: Rect) {
                 ui.separator();
                 let ruler_on = app.ui.view.rulers;
                 if ui.add(egui::Button::new(RichText::new(if ruler_on { "눈금자: 켜짐" } else { "눈금자: 꺼짐" }).color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).clicked() { let _ = app.run("view.rulers", json!({})); }
-                if ui.add(egui::Button::new(RichText::new("라벨 크기 (mm)").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).clicked() { let _ = app.run("view.fitArtboard", json!({})); }
+                let (w_mm, h_mm) = app.session.active().map_or((0.0, 0.0), |d| {
+                    let st = crate::panels::inspector::snapshot(d);
+                    (st.width_mm, st.height_mm)
+                });
+                let label_mm = if w_mm > 0.0 && h_mm > 0.0 {
+                    format!("라벨: {w_mm:.1}×{h_mm:.1} mm")
+                } else {
+                    "라벨 크기 (mm)".to_string()
+                };
+                if ui.add(egui::Button::new(RichText::new(label_mm).color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).clicked() {
+                    if !app.ui.view.rulers { let _ = app.run("view.rulers", json!({})); }
+                    let _ = app.run("view.fitArtboard", json!({}));
+                    if !crate::panel_docking::visible(app, crate::panels::inspector::ID) {
+                        let _ = app.run("inspector.toggle", json!({}));
+                    }
+                }
                 if ui.add(egui::Button::new(RichText::new("AI 저장").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).clicked() { let _ = app.run("file.saveAs", json!({ "format": "ai" })); }
                 if ui.add(egui::Button::new(RichText::new("PDF 저장").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).clicked() { let _ = app.run("file.export.pdf", json!({})); }
                 if ui.add(egui::Button::new(RichText::new("다른 이름으로 저장").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).clicked() { let _ = app.run("file.saveAs", json!({})); }

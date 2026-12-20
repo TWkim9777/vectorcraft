@@ -79,7 +79,13 @@ pub struct View {
 
 /// 배경 대비 4.5:1 이상을 보장하는 기본 본문 색·보조 색·경고 빨강을 돌려준다.
 pub(super) fn high_contrast_colors(ui: &Ui) -> (Color32, Color32, Color32) {
-    if ui.visuals().dark_mode { (Color32::from_rgb(244, 247, 252), Color32::from_rgb(212, 220, 232), Color32::from_rgb(255, 176, 156)) } else { (Color32::from_rgb(18, 22, 29), Color32::from_rgb(52, 60, 72), Color32::from_rgb(166, 38, 38)) }
+    let bg = ui.style().visuals.panel_fill;
+    let luma = 0.2126 * (bg.r() as f32) + 0.7152 * (bg.g() as f32) + 0.0722 * (bg.b() as f32);
+    if luma < 128.0 || ui.visuals().dark_mode {
+        (Color32::from_rgb(246, 248, 252), Color32::from_rgb(214, 222, 235), Color32::from_rgb(255, 188, 130))
+    } else {
+        (Color32::from_rgb(18, 22, 29), Color32::from_rgb(52, 60, 72), Color32::from_rgb(166, 38, 38))
+    }
 }
 
 /// 제목 옆에 ⓘ 아이콘을 붙여 마우스를 올렸을 때만 설명이 뜨게 한다.
