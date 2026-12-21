@@ -129,7 +129,7 @@ pub(crate) fn open_with(app: &mut VectorcraftApp, params: &Value, selection: boo
         (false, Some(range)) => PdfArtboards::Range(range.to_string()),
         (false, None) => PdfArtboards::All,
     };
-    let preset = s("preset").map_or_else(|| default_preset_name(APP).to_string(), str::to_string);
+    let preset = s("preset").map_or_else(|| "High Quality Print".to_string(), str::to_string);
     let dialog = base_dialog(app, settings).preset(preset).artboards(artboards);
     let job = SavePdfJob { document, path: s("path").map(str::to_string), save_mode: None, suggested_from: None, flattener, selection };
     open_dialog(app, dialog, Some(job), String::new())

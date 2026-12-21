@@ -10695,3 +10695,19 @@ file-filter	Applications	응용 프로그램
 	자주 쓰는 도구 줄	자주 쓰는 도구 줄
 	전체 도구	전체 도구
 	Save changes to document before closing?	닫기 전에 문서의 변경 내용을 저장할까요?
+	Preset:	프리셋:
+	Preset	프리셋
+	Compatibility:	호환성:
+	Compatibility	호환성
+	Color conversion:	색상 변환:
+	No conversion	변환 안 함 (원본 유지)
+	Destination:	대상 프로파일:
+	Profile inclusion:	프로파일 포함:
+	Output intent profile:	출력 의도 프로파일:
+	Output condition:	출력 조건:
+	Condition identifier:	조건 식별자:
+	Registry name:	레지스트리 이름:
+	High Quality Print	고품질 인쇄 (권장)
+	Press Quality	인쇄소 출판 품질
+	Smallest File Size	최소 파일 크기 (확인용)
+	VectorCraft Default	VectorCraft 기본값

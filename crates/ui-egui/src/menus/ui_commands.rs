@@ -1035,13 +1035,13 @@ pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
     (
         "window.nextDocument",
         "Next Document",
-        "Cmd+F6",
+        "Cmd+Tab",
         "{} make the open document after the current one in tab order the current one, as a click on its tab does (after the last document it goes to the first, and from the Home screen to the first); each view window.newWindow opened is a step of its own; returns {index}, with `view` for a document with more than one view",
     ),
     (
         "window.previousDocument",
         "Previous Document",
-        "Cmd+Shift+F6",
+        "Cmd+Shift+Tab",
         "{} make the open document before the current one in tab order the current one, as a click on its tab does (before the first document it goes to the last, and from the Home screen to the last); each view window.newWindow opened is a step of its own; returns {index}, with `view` for a document with more than one view",
     ),
     ("tool.select", "Select Tool", "", "{tool: id} (see tools) → {tool}; a tool that cannot be chosen returns the error"),

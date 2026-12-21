@@ -9,9 +9,9 @@ use vectorcraft_engine::Prefs;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Brightness {
     Dark,
-    #[default]
     MediumDark,
     MediumLight,
+    #[default]
     Light,
 }
 

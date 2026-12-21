@@ -81,7 +81,7 @@ pub struct View {
 pub(super) fn high_contrast_colors(ui: &Ui) -> (Color32, Color32, Color32) {
     let bg = ui.style().visuals.panel_fill;
     let luma = 0.2126 * (bg.r() as f32) + 0.7152 * (bg.g() as f32) + 0.0722 * (bg.b() as f32);
-    if luma < 128.0 || ui.visuals().dark_mode {
+    if luma < 175.0 || ui.visuals().dark_mode {
         (Color32::from_rgb(246, 248, 252), Color32::from_rgb(214, 222, 235), Color32::from_rgb(255, 188, 130))
     } else {
         (Color32::from_rgb(18, 22, 29), Color32::from_rgb(52, 60, 72), Color32::from_rgb(166, 38, 38))
@@ -274,6 +274,20 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         ui.label(RichText::new(format!("{mode}  ·  문서 크기: {:.1} × {:.1} mm", snap.width_mm, snap.height_mm)).color(fg).strong());
         ui.label(RichText::new("ⓘ").color(sub)).on_hover_text(KoStrings::MODE_READONLY_BADGE);
     });
+    let live_ids: Vec<u64> = snap.nodes.iter().filter(|n| matches!(n.kind, InspectableKind::LiveText { .. })).map(|n| n.node_id).collect();
+    let mut convert_all_outlines = false;
+    if !live_ids.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(format!("⚠ 아웃라인 안 된 글자 {}곳", live_ids.len())).color(red).strong());
+            if ui.small_button("전체 윤곽선으로 변환").on_hover_text("문서의 살아 있는 글자를 모두 윤곽선(아웃라인)으로 변환합니다").clicked() {
+                convert_all_outlines = true;
+            }
+        });
+    }
+    if convert_all_outlines {
+        let _ = app.run("select.set", json!({ "ids": live_ids }));
+        let _ = app.run("type.createOutlines", json!({}));
+    }
     if !snap.missing_fonts.is_empty() {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("⚠ {}: {}", KoStrings::MISSING_FONTS_TITLE, snap.missing_fonts.join(", "))).color(red).strong());
@@ -357,6 +371,58 @@ fn selection_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot,
     }
 }
 
+struct OutlinedCluster {
+    node_id: u64,
+    layer_name: String,
+    bounds_pt: [f64; 4],
+}
+
+fn collect_clustered_outlined_small(doc: &Document, min_pt: f64) -> Vec<OutlinedCluster> {
+    let mut raw: Vec<OutlinedCluster> = Vec::new();
+    for layer in &doc.layers {
+        let layer_name = layer.name.clone().unwrap_or_else(|| "(이름 없는 레이어)".into());
+        layer.walk(&mut |n: &Node| {
+            if matches!(n.kind, NodeKind::Path { .. } | NodeKind::Compound { .. })
+                && let Some(b) = n.visual_bounds()
+            {
+                let w_mm = pt_to_mm(b.width());
+                let h_mm = pt_to_mm(b.height());
+                if w_mm >= 0.25 && h_mm >= 0.25 && w_mm <= 12.0 && h_mm <= 12.0 {
+                    raw.push(OutlinedCluster { node_id: n.id.0, layer_name: layer_name.clone(), bounds_pt: [b.x0, b.y0, b.x1, b.y1] });
+                }
+            }
+        });
+    }
+    let gap_pt = 1.6; // 약 0.56mm 이내 자음·모음 조각을 한 음절 박스로 병합
+    let max_glyph_pt = 26.0;
+    let mut clusters: Vec<OutlinedCluster> = Vec::new();
+    for item in raw {
+        let mut merged = false;
+        for c in &mut clusters {
+            if c.layer_name != item.layer_name { continue; }
+            let nx0 = c.bounds_pt[0].min(item.bounds_pt[0]);
+            let ny0 = c.bounds_pt[1].min(item.bounds_pt[1]);
+            let nx1 = c.bounds_pt[2].max(item.bounds_pt[2]);
+            let ny1 = c.bounds_pt[3].max(item.bounds_pt[3]);
+            let near_x = item.bounds_pt[0] <= c.bounds_pt[2] + gap_pt && item.bounds_pt[2] >= c.bounds_pt[0] - gap_pt;
+            let near_y = item.bounds_pt[1] <= c.bounds_pt[3] + gap_pt && item.bounds_pt[3] >= c.bounds_pt[1] - gap_pt;
+            if near_x && near_y && (nx1 - nx0) <= max_glyph_pt && (ny1 - ny0) <= max_glyph_pt {
+                c.bounds_pt = [nx0, ny0, nx1, ny1];
+                merged = true;
+                break;
+            }
+        }
+        if !merged {
+            clusters.push(item);
+        }
+    }
+    clusters.into_iter().filter(|c| {
+        let h_mm = pt_to_mm((c.bounds_pt[3] - c.bounds_pt[1]).abs());
+        let est_pt = estimated_outlined_pt(h_mm);
+        est_pt > 1.2 && est_pt < min_pt
+    }).take(60).collect()
+}
+
 fn small_text_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot, min_pt: f64) -> Option<Action> {
     let (fg, _, red) = high_contrast_colors(ui);
     label_with_info(
@@ -381,16 +447,8 @@ fn small_text_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot
         app.ui.inspector.include_outlined_estimate = include_outlined;
     }
     let small = find_small_text_nodes(snap, min_pt);
-    let outlined_small: Vec<&InspectableNode> = if include_outlined {
-        snap.nodes
-            .iter()
-            .filter(|n| matches!(n.kind, InspectableKind::OutlinedOrVectorPath))
-            .filter(|n| {
-                let h_mm = pt_to_mm((n.bounds_pt[3] - n.bounds_pt[1]).abs());
-                let est_pt = estimated_outlined_pt(h_mm);
-                est_pt > 0.5 && est_pt < min_pt
-            })
-            .collect()
+    let outlined_small: Vec<OutlinedCluster> = if include_outlined {
+        app.session.active().map_or_else(Vec::new, |st| collect_clustered_outlined_small(&st.doc, min_pt))
     } else {
         Vec::new()
     };
