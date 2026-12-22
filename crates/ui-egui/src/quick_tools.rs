@@ -86,29 +86,25 @@ pub fn show_strip_in(app: &mut VectorcraftApp, ui: &mut Ui, strip_rect: Rect) {
                 let _ = app.run("view.rulers", json!({}));
             }
 
-            // 대지마다 한 줄: 누르면 그 대지가 화면에 꽉 차게 이동하고 검수 패널을 연다.
-            let boards: Vec<craft_geom::Rect> = app.session.active().map_or_else(Vec::new, |d| d.doc.artboards.iter().map(|a| a.rect).collect());
+            // 대지마다 한 줄(번호·파일 안 대지 이름·크기): 누르면 그 대지가 화면에 꽉 차게 이동한다.
+            let boards: Vec<(String, craft_geom::Rect)> =
+                app.session.active().map_or_else(Vec::new, |d| d.doc.artboards.iter().map(|a| (a.name.clone(), a.rect)).collect());
             if boards.is_empty() {
                 ui.add_enabled(false, egui::Button::new(RichText::new("라벨 크기 (mm)").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0)));
             }
-            for (idx, r) in boards.iter().enumerate() {
-                let label = if boards.len() == 1 {
-                    format!("라벨: {:.1}×{:.1} mm", pt_to_mm(r.width()), pt_to_mm(r.height()))
-                } else {
-                    format!("대지 {}: {:.1}×{:.1} mm", idx + 1, pt_to_mm(r.width()), pt_to_mm(r.height()))
-                };
+            for (idx, (name, r)) in boards.iter().enumerate() {
+                let size = format!("{:.1}×{:.1} mm", pt_to_mm(r.width()), pt_to_mm(r.height()));
+                let name = name.trim();
+                let label = if name.is_empty() { format!("{:02}: {size}", idx + 1) } else { format!("{:02} {name}: {size}", idx + 1) };
                 if ui
-                    .add(egui::Button::new(RichText::new(label).color(fg).size(12.0)).min_size(vec2(btn_w, 28.0)))
-                    .on_hover_text("누르면 이 대지로 이동하고 검수 패널을 엽니다")
+                    .add(egui::Button::new(RichText::new(label).color(fg).size(12.0)).truncate().min_size(vec2(btn_w, 28.0)))
+                    .on_hover_text("누르면 이 대지로 이동합니다")
                     .clicked()
                 {
                     if !app.ui.view.rulers {
                         let _ = app.run("view.rulers", json!({}));
                     }
                     crate::panels::inspector::fit_rect_on_canvas(app, *r);
-                    if !crate::panel_docking::visible(app, crate::panels::inspector::ID) {
-                        let _ = app.run("inspector.toggle", json!({}));
-                    }
                 }
             }
             if ui.add(egui::Button::new(RichText::new("AI 사본 저장").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).on_hover_text("원본 덮어쓰기 방지를 위해 다른 이름으로 AI 저장").clicked() {

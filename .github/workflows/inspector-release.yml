@@ -107,8 +107,9 @@ jobs:
           make_latest: true
           body: |
             ### VectorCraft 한국어판 ${{ steps.meta.outputs.version }}
-            - **설치 파일 (`*-Setup.exe`)**: 관리자 권한 없이 현재 사용자 계정에 설치되며 `.ai` / `.pdf` 파일 연결과 시작 메뉴 바로가기가 등록됩니다. 한 번 설치한 뒤에는 시작 메뉴의 **VectorCraft 한국어판 최신 업데이트**로 새 버전을 받습니다.
+            - **설치 파일 (`*-Setup.exe`)**: 관리자 권한 없이 현재 사용자 계정에 설치되며 `.ai` / `.pdf` 파일 연결과 시작 메뉴 바로가기가 등록됩니다. 한 번 설치한 뒤에는 시작 메뉴의 **VectorCraft 한국어판 최신 업데이트**로 새 버전을 받습니다(같은 일을 하는 `update-vectorcraft-kr.cmd`도 이 페이지에 있습니다).
             - **포터블 (`*-Portable.zip`)**: 설치 없이 압축만 풀어 바로 실행할 수 있습니다.
           files: |
             dist/VectorCraft-Korean-*-x64-Setup.exe
             dist/VectorCraft-Korean-*-x64-Portable.zip
+            packaging/windows/update-vectorcraft-kr.cmd

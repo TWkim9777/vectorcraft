@@ -102,56 +102,112 @@ pub(crate) fn snapshot(st: &DocState) -> DocumentSnapshot {
     snapshot_of_doc(&st.doc, st.path.as_deref(), Some(st))
 }
 
-/// 스냅샷을 다시 만들어야 하는지 가르는 열쇠: 문서 내용(Arc 주소)·선택·경로가 그대로면 같은 스냅샷을 쓴다.
+/// 문서 전체 스냅샷(살아 있는 글자·미설치 글꼴)을 다시 만들지 가르는 열쇠: 문서 내용(Arc 주소)과 경로.
+/// 선택이 바뀌어도 문서 전체를 다시 훑지 않도록 선택은 넣지 않는다.
+type BaseKey = (u64, usize, Option<String>);
+
+/// 선택 정보를 다시 만들지 가르는 열쇠: 문서 내용과 선택.
 #[derive(Clone, PartialEq)]
-struct SnapKey {
+struct SelKey {
     uid: u64,
     doc_ptr: usize,
     selections: u64,
     selected: Vec<NodeId>,
-    path: Option<String>,
 }
 
-impl SnapKey {
+impl SelKey {
     fn of(st: &DocState) -> Self {
-        Self {
-            uid: st.uid,
-            doc_ptr: std::sync::Arc::as_ptr(&st.doc) as usize,
-            selections: st.selections,
-            selected: st.selection.objects.clone(),
-            path: st.path.clone(),
-        }
+        Self { uid: st.uid, doc_ptr: std::sync::Arc::as_ptr(&st.doc) as usize, selections: st.selections, selected: st.selection.objects.clone() }
     }
 }
 
+/// 고른 개체에서 뽑은 것: 그 안의 모든 노드 번호와, 글자가 아닌 노드(윤곽선·도형·이미지) 목록.
+pub(crate) struct SelectionInfo {
+    pub ids: std::collections::HashSet<u64>,
+    pub others: Vec<InspectableNode>,
+    /// 너무 많아 목록에서 뺀 글자 아닌 노드 수.
+    pub others_cut: usize,
+}
+
+/// 선택 목록에 담는 글자 아닌 노드의 최대 개수(라벨 전체를 골라도 렉이 없게).
+const MAX_SELECTED_OTHERS: usize = 2000;
+
 thread_local! {
-    /// 검수 패널 렉 방지: 화면을 그릴 때마다(초당 수십 번) 문서 전체를 훑지 않고, 문서나 선택이 바뀔 때만 새로 만든다.
-    static SNAP_CACHE: std::cell::RefCell<Option<(SnapKey, std::rc::Rc<DocumentSnapshot>)>> = const { std::cell::RefCell::new(None) };
+    /// 검수 패널 렉 방지: 화면을 그릴 때마다(초당 수십 번) 다시 계산하지 않는다.
+    static BASE_CACHE: std::cell::RefCell<Option<(BaseKey, std::rc::Rc<DocumentSnapshot>)>> = const { std::cell::RefCell::new(None) };
+    static SNAP_CACHE: std::cell::RefCell<Option<(SelKey, std::rc::Rc<DocumentSnapshot>, std::rc::Rc<SelectionInfo>)>> = const { std::cell::RefCell::new(None) };
     /// 윤곽선 작은 글자 묶음도 문서·기준 pt가 바뀔 때만 다시 계산한다.
     static OUTLINED_CACHE: std::cell::RefCell<Option<((u64, usize, u64), std::rc::Rc<Vec<OutlinedCluster>>)>> = const { std::cell::RefCell::new(None) };
 }
 
-fn cached_snapshot(st: &DocState) -> std::rc::Rc<DocumentSnapshot> {
-    let key = SnapKey::of(st);
-    SNAP_CACHE.with(|c| {
+/// 마우스를 누르고 있는 동안(개체 끌기·끌어서 고르기)에는 이전 결과를 그대로 쓰고, 손을 뗀 뒤 한 번만 다시 계산한다.
+fn pointer_held(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.pointer.any_down())
+}
+
+fn cached_base(st: &DocState, frozen: bool) -> std::rc::Rc<DocumentSnapshot> {
+    let key: BaseKey = (st.uid, std::sync::Arc::as_ptr(&st.doc) as usize, st.path.clone());
+    BASE_CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if let Some((k, snap)) = c.as_ref()
-            && *k == key
+            && (*k == key || (frozen && k.0 == key.0))
         {
             return std::rc::Rc::clone(snap);
         }
-        let snap = std::rc::Rc::new(snapshot(st));
+        let snap = std::rc::Rc::new(snapshot_impl(&st.doc, st.path.as_deref(), Paths::None));
         *c = Some((key, std::rc::Rc::clone(&snap)));
         snap
     })
 }
 
-fn cached_outlined_small(st: &DocState, min_pt: f64) -> std::rc::Rc<Vec<OutlinedCluster>> {
+fn selection_info(doc: &Document, st: &DocState) -> SelectionInfo {
+    let ids = selected_node_ids(doc, st);
+    let mut others = Vec::new();
+    let mut others_cut = 0usize;
+    for id in &st.selection.objects {
+        let Some(top) = doc.node(*id) else { continue };
+        top.walk(&mut |n: &Node| {
+            let kind = match &n.kind {
+                NodeKind::Path { .. } | NodeKind::Compound { .. } => InspectableKind::OutlinedOrVectorPath,
+                NodeKind::Image(_) => InspectableKind::RasterImage,
+                _ => return,
+            };
+            if others.len() >= MAX_SELECTED_OTHERS {
+                others_cut += 1;
+                return;
+            }
+            let bounds_pt = n.visual_bounds().map_or([0.0; 4], |b| [b.x0, b.y0, b.x1, b.y1]);
+            others.push(InspectableNode { node_id: n.id.0, artboard_index: 0, layer_name: String::new(), bounds_pt, kind });
+        });
+    }
+    SelectionInfo { ids, others, others_cut }
+}
+
+/// 검수 탭들이 쓰는 스냅샷: 문서 전체의 살아 있는 글자(문서가 바뀔 때만 다시 계산) + 고른 윤곽선·도형·이미지.
+fn cached_snapshot(st: &DocState, frozen: bool) -> (std::rc::Rc<DocumentSnapshot>, std::rc::Rc<SelectionInfo>) {
+    let key = SelKey::of(st);
+    if let Some(hit) = SNAP_CACHE.with(|c| {
+        c.borrow().as_ref().and_then(|(k, snap, sel)| {
+            (*k == key || (frozen && k.uid == key.uid)).then(|| (std::rc::Rc::clone(snap), std::rc::Rc::clone(sel)))
+        })
+    }) {
+        return hit;
+    }
+    let base = cached_base(st, frozen);
+    let sel = std::rc::Rc::new(selection_info(&st.doc, st));
+    let mut snap = (*base).clone();
+    snap.nodes.extend(sel.others.iter().cloned());
+    let snap = std::rc::Rc::new(snap);
+    SNAP_CACHE.with(|c| *c.borrow_mut() = Some((key, std::rc::Rc::clone(&snap), std::rc::Rc::clone(&sel))));
+    (snap, sel)
+}
+
+fn cached_outlined_small(st: &DocState, min_pt: f64, frozen: bool) -> std::rc::Rc<Vec<OutlinedCluster>> {
     let key = (st.uid, std::sync::Arc::as_ptr(&st.doc) as usize, min_pt.to_bits());
     OUTLINED_CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if let Some((k, v)) = c.as_ref()
-            && *k == key
+            && (*k == key || (frozen && k.0 == key.0 && k.2 == key.2))
         {
             return std::rc::Rc::clone(v);
         }
@@ -161,7 +217,27 @@ fn cached_outlined_small(st: &DocState, min_pt: f64) -> std::rc::Rc<Vec<Outlined
     })
 }
 
+/// 스냅샷에 담을 윤곽선·도형·이미지.
+enum Paths<'a> {
+    /// 하나도 담지 않음(살아 있는 글자만).
+    None,
+    /// 모두 담음(두 파일 비교).
+    All,
+    /// 고른 것만.
+    Selected(&'a std::collections::HashSet<u64>),
+}
+
 pub(crate) fn snapshot_of_doc(doc: &Document, path: Option<&str>, st: Option<&DocState>) -> DocumentSnapshot {
+    match st {
+        Some(st) => {
+            let ids = selected_node_ids(doc, st);
+            snapshot_impl(doc, path, Paths::Selected(&ids))
+        }
+        None => snapshot_impl(doc, path, Paths::All),
+    }
+}
+
+fn snapshot_impl(doc: &Document, path: Option<&str>, paths: Paths<'_>) -> DocumentSnapshot {
     let mut snap = DocumentSnapshot {
         source_path: path.map(std::path::PathBuf::from),
         color_mode: Some(match doc.color_mode {
@@ -182,11 +258,24 @@ pub(crate) fn snapshot_of_doc(doc: &Document, path: Option<&str>, st: Option<&Do
         snap.height_mm = pt_to_mm(r.height());
     }
     snap.missing_fonts = missing_font_names(doc);
-    let selected = st.map(|s| selected_node_ids(doc, s)).unwrap_or_default();
+    let wanted = |id: u64| match &paths {
+        Paths::None => false,
+        Paths::All => true,
+        Paths::Selected(ids) => ids.contains(&id),
+    };
     for layer in &doc.layers {
         let layer_name = layer.name.clone().unwrap_or_else(|| "(이름 없는 레이어)".into());
         snap.layer_names.push(layer_name.clone());
         layer.walk(&mut |n: &Node| {
+            let kind = match &n.kind {
+                NodeKind::Text(t) => Some(live_text(t)),
+                NodeKind::Path { .. } | NodeKind::Compound { .. } if wanted(n.id.0) => {
+                    Some(InspectableKind::OutlinedOrVectorPath)
+                }
+                NodeKind::Image(_) if wanted(n.id.0) => Some(InspectableKind::RasterImage),
+                _ => None,
+            };
+            let Some(kind) = kind else { return };
             let bounds = n.visual_bounds();
             let artboard_index = bounds
                 .and_then(|b| {
@@ -196,17 +285,7 @@ pub(crate) fn snapshot_of_doc(doc: &Document, path: Option<&str>, st: Option<&Do
                 })
                 .unwrap_or(0);
             let bounds_pt = bounds.map_or([0.0; 4], |b| [b.x0, b.y0, b.x1, b.y1]);
-            let kind = match &n.kind {
-                NodeKind::Text(t) => Some(live_text(t)),
-                NodeKind::Path { .. } | NodeKind::Compound { .. } if st.is_none() || selected.contains(&n.id.0) => {
-                    Some(InspectableKind::OutlinedOrVectorPath)
-                }
-                NodeKind::Image(_) if st.is_none() || selected.contains(&n.id.0) => Some(InspectableKind::RasterImage),
-                _ => None,
-            };
-            if let Some(kind) = kind {
-                snap.nodes.push(InspectableNode { node_id: n.id.0, artboard_index, layer_name: layer_name.clone(), bounds_pt, kind });
-            }
+            snap.nodes.push(InspectableNode { node_id: n.id.0, artboard_index, layer_name: layer_name.clone(), bounds_pt, kind });
         });
     }
     snap
@@ -251,11 +330,6 @@ pub(super) fn selected_node_ids(doc: &Document, st: &DocState) -> std::collectio
 
 fn missing_font_names(doc: &Document) -> Vec<String> {
     vectorcraft_engine::cmd::fontfiles::missing_fonts(doc).into_iter().map(|m| format!("{} {}", m.family, m.style)).collect()
-}
-
-fn selected_nodes<'a>(snap: &'a DocumentSnapshot, st: &DocState) -> Vec<&'a InspectableNode> {
-    let ids = selected_node_ids(&st.doc, st);
-    snap.nodes.iter().filter(|n| ids.contains(&n.node_id)).collect()
 }
 
 /// 디스크의 파일을 임시 세션에서 연다 (저장 후 검증용).
@@ -335,7 +409,7 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         return;
     };
     let uid = st.uid;
-    let snap = cached_snapshot(st);
+    let (snap, sel) = cached_snapshot(st, pointer_held(ui.ctx()));
     let min_pt = app.session.prefs.inspector_min_pt;
     let mut action: Option<Action> = None;
 
@@ -386,7 +460,7 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
     ui.separator();
 
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match tab {
-        Tab::Selection => selection_tab(app, ui, &snap, min_pt),
+        Tab::Selection => selection_tab(ui, &snap, &sel, min_pt),
         Tab::SmallText => action = small_text_tab(app, ui, &snap, min_pt),
         Tab::Compare => action = compare_tab(app, ui, &snap, uid),
         Tab::Barcode => barcode_tab(app, ui, &snap),
@@ -404,46 +478,69 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
     }
 }
 
-fn selection_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot, min_pt: f64) {
+/// 예상 pt를 보여 주는 고른 영역의 짧은 변 상한(mm): 이보다 크면 글자 한 줄이 아니라 그림·라벨 전체를 고른 것.
+const MAX_ESTIMATE_SHORT_MM: f64 = 25.0;
+/// 선택한 것 정보에 한 번에 보여 주는 살아 있는 글자 수.
+const MAX_LIVE_ROWS: usize = 10;
+
+fn selection_tab(ui: &mut Ui, snap: &DocumentSnapshot, sel: &SelectionInfo, min_pt: f64) {
     let (fg, sub, red) = high_contrast_colors(ui);
     label_with_info(ui, KoStrings::TAB_SELECTION, "캔버스에서 글자나 도형을 클릭하면 글꼴·크기(pt/mm)·객체 치수를 보여 줍니다.");
-    let Some(st) = app.session.active() else { return };
-    let nodes = selected_nodes(snap, st);
-    if nodes.is_empty() {
+    let live: Vec<&InspectableNode> =
+        snap.nodes.iter().filter(|n| matches!(n.kind, InspectableKind::LiveText { .. }) && sel.ids.contains(&n.node_id)).collect();
+    if live.is_empty() && sel.others.is_empty() {
         ui.label(RichText::new("캔버스에서 확인할 글자나 객체를 클릭하세요.").color(sub));
         return;
     }
-    // 윤곽선(아웃라인) 조각을 고르면 고른 것 전체 테두리로 예상 글자 크기를 보여 준다.
-    // 세로로 돌린 라벨도 있어서 짧은 변을 글자 높이로 본다.
-    let mut outlined_box: Option<[f64; 4]> = None;
-    for node in &nodes {
-        if matches!(inspect_node(node).text_status, TextInspectionStatus::OutlinedLabel(_)) {
-            let b = node.bounds_pt;
-            outlined_box = Some(match outlined_box {
-                None => b,
-                Some(a) => [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])],
-            });
-        }
-    }
-    if let Some(b) = outlined_box {
-        let w_mm = pt_to_mm((b[2] - b[0]).abs());
-        let h_mm = pt_to_mm((b[3] - b[1]).abs());
-        let est = estimated_outlined_pt(w_mm.min(h_mm));
-        ui.group(|ui| {
-            let line = format!("윤곽선 글자 예상 크기: 약 {est:.1} pt");
-            if est < min_pt {
-                ui.label(RichText::new(format!("{line}  ▼ 기준 {min_pt:.1} pt 미만")).color(red).strong().size(13.5));
-            } else {
-                ui.label(RichText::new(line).color(fg).strong().size(13.5));
+
+    // 윤곽선·도형·이미지는 조각마다 칸을 그리지 않고 한 칸으로 묶는다(라벨 전체를 골라도 가볍게).
+    if !sel.others.is_empty() {
+        let mut bx = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        let mut images = 0usize;
+        for n in &sel.others {
+            if matches!(n.kind, InspectableKind::RasterImage) {
+                images += 1;
             }
-            ui.label(RichText::new(format!("고른 영역: {w_mm:.2} × {h_mm:.2} mm")).color(sub))
-                .on_hover_text("글자 모양(곡선)의 높이로 짐작한 값이라 실제 pt와 조금 다를 수 있어요. 한 글자나 한 줄을 골랐을 때 가장 정확해요.");
+            let b = n.bounds_pt;
+            if b[2] > b[0] || b[3] > b[1] {
+                bx = [bx[0].min(b[0]), bx[1].min(b[1]), bx[2].max(b[2]), bx[3].max(b[3])];
+            }
+        }
+        let count = sel.others.len() + sel.others_cut;
+        let paths = count - images;
+        ui.group(|ui| {
+            let what = match (paths, images) {
+                (p, 0) => format!("윤곽선·도형 {p}개"),
+                (0, i) => format!("비트맵 이미지 {i}개 (글자 아님)"),
+                (p, i) => format!("윤곽선·도형 {p}개, 이미지 {i}개"),
+            };
+            ui.label(RichText::new(what).color(fg).strong());
+            if bx[2] > bx[0] || bx[3] > bx[1] {
+                let w_mm = pt_to_mm(bx[2] - bx[0]);
+                let h_mm = pt_to_mm(bx[3] - bx[1]);
+                ui.label(RichText::new(format!("고른 영역: {w_mm:.2} × {h_mm:.2} mm")).color(fg));
+                // 세로로 돌린 라벨도 있어서 짧은 변을 글자 높이로 본다.
+                let short = w_mm.min(h_mm);
+                if paths > 0 && short <= MAX_ESTIMATE_SHORT_MM {
+                    let est = estimated_outlined_pt(short);
+                    let line = format!("윤곽선 글자 예상 크기: 약 {est:.1} pt");
+                    let r = if est < min_pt {
+                        ui.label(RichText::new(format!("{line}  ▼ 기준 {min_pt:.1} pt 미만")).color(red).strong().size(13.5))
+                    } else {
+                        ui.label(RichText::new(line).color(fg).strong().size(13.5))
+                    };
+                    r.on_hover_text("글자 모양(곡선)의 높이로 짐작한 값이라 실제 pt와 조금 다를 수 있어요. 한 글자나 한 줄을 골랐을 때 가장 정확해요.");
+                } else if paths > 0 {
+                    ui.label(RichText::new("예상 pt는 글자 한 줄만 고르면 보여요").color(sub));
+                }
+            }
         });
     }
-    for node in nodes {
+
+    for node in live.iter().take(MAX_LIVE_ROWS) {
         let info = inspect_node(node);
-        ui.group(|ui| match info.text_status {
-            TextInspectionStatus::Live { font_family, size_pt, glyph_height_mm } => {
+        ui.group(|ui| {
+            if let TextInspectionStatus::Live { font_family, size_pt, glyph_height_mm } = info.text_status {
                 if let InspectableKind::LiveText { content, font_installed, .. } = &node.kind {
                     ui.label(RichText::new(content.replace('\n', " / ")).color(fg).strong().size(13.5));
                     if !font_installed {
@@ -460,15 +557,10 @@ fn selection_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot,
                 }
                 ui.label(RichText::new(format!("영역 크기: {:.2} × {:.2} mm", info.width_mm, info.height_mm)).color(sub));
             }
-            TextInspectionStatus::OutlinedLabel(msg) => {
-                ui.label(RichText::new(msg).color(fg).strong());
-                ui.label(RichText::new(format!("가로 × 세로: {:.2} × {:.2} mm", info.width_mm, info.height_mm)).color(fg));
-            }
-            TextInspectionStatus::NonText => {
-                ui.label(RichText::new("비트맵 이미지 (글자 아님)").color(fg).strong());
-                ui.label(RichText::new(format!("가로 × 세로: {:.2} × {:.2} mm", info.width_mm, info.height_mm)).color(fg));
-            }
         });
+    }
+    if live.len() > MAX_LIVE_ROWS {
+        ui.label(RichText::new(format!("살아 있는 글자 외 {}개 (글자를 하나씩 고르면 자세히 보여요)", live.len() - MAX_LIVE_ROWS)).color(sub));
     }
 }
 
@@ -570,7 +662,7 @@ fn small_text_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot
     }
     let small = find_small_text_nodes(snap, min_pt);
     let outlined_small: std::rc::Rc<Vec<OutlinedCluster>> = if include_outlined {
-        app.session.active().map_or_else(|| std::rc::Rc::new(Vec::new()), |st| cached_outlined_small(st, min_pt))
+        app.session.active().map_or_else(|| std::rc::Rc::new(Vec::new()), |st| cached_outlined_small(st, min_pt, pointer_held(ui.ctx())))
     } else {
         std::rc::Rc::new(Vec::new())
     };
