@@ -1,9 +1,8 @@
-name: 한국어판 빌드 및 릴리스 (0.25.3-ko.5)
+name: 한국어판 빌드 및 릴리스
 
+# 태그(v*)를 올릴 때만 빌드한다. main에 푸시만 해서는 빌드하지 않는다.
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -42,15 +41,25 @@ jobs:
         id: meta
         shell: pwsh
         run: |
-          $cargo = Get-Content Cargo.toml -Raw
-          if ($cargo -match 'version\s*=\s*"([^"]+)"') {
-            $ver = $Matches[1]
+          # 태그로 빌드하면 태그 이름(v 뺀 것)이 버전. 수동 실행이면 Cargo.toml 버전.
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $ver = "${{ github.ref_name }}" -replace '^v', ''
           } else {
-            $ver = "0.25.3-ko.5"
+            $cargo = Get-Content Cargo.toml -Raw
+            if ($cargo -match 'version\s*=\s*"([^"]+)"') { $ver = $Matches[1] } else { throw "Cargo.toml 버전을 못 찾음" }
           }
           $tag = "v$ver"
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: 앱 안 버전 표시를 태그 버전으로 맞추기
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $c = Get-Content Cargo.toml -Raw
+          $re = [regex]'(?m)^version\s*=\s*"[^"]+"'
+          $c = $re.Replace($c, "version = `"$ver`"", 1)
+          Set-Content -Path Cargo.toml -Value $c -NoNewline -Encoding UTF8
 
       - name: Release 바이너리 빌드
         shell: pwsh
@@ -87,7 +96,7 @@ jobs:
           $ver = "${{ steps.meta.outputs.version }}"
           iscc "/DAppVersion=$ver" "packaging/windows/inspector-setup.iss"
 
-      - name: GitHub Releases 업로드 (v0.25.3-ko.5)
+      - name: GitHub Releases 업로드
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
