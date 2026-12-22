@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.25.3-ko.5"
+  #define AppVersion "0.25.3-ko.8"
 #endif
 
 [Setup]
@@ -19,6 +19,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\vectorcraft.exe
+CloseApplications=yes
 
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
@@ -28,9 +29,12 @@ Source: "..\..\target\release\vectorcraft.exe"; DestDir: "{app}"; Flags: ignorev
 Source: "..\..\target\release\fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\..\LICENSE*"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\..\assets\fonts\OFL-*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "update-vectorcraft-kr.cmd"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\.release-tag.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\VectorCraft 한국어판"; Filename: "{app}\vectorcraft.exe"
+Name: "{autoprograms}\VectorCraft 한국어판 최신 업데이트"; Filename: "{app}\update-vectorcraft-kr.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\vectorcraft.exe"
 
 [Registry]
 ; .ai 더블클릭 바로 열기 연결

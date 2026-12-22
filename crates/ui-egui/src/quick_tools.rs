@@ -2,6 +2,9 @@
 
 use craft_geom::Point;
 use egui::{Color32, Pos2, Rect, RichText, Stroke, Ui, UiBuilder, vec2};
+use craft::behavior::IconId;
+use craft::ui::buttons::Button;
+use craft::ui::contract::{Props as _, Show as _};
 use serde_json::json;
 use vectorcraft_inspector::pt_to_mm;
 
@@ -68,19 +71,11 @@ pub fn show_strip_in(app: &mut VectorcraftApp, ui: &mut Ui, strip_rect: Rect) {
                 .active()
                 .map_or((false, false), |d| (!d.history.undo.is_empty(), !d.history.redo.is_empty()));
             ui.horizontal(|ui| {
-                let half = ((btn_w - 6.0) * 0.5).max(40.0);
-                if ui
-                    .add_enabled(can_undo, egui::Button::new(RichText::new("↶ 취소").color(fg).size(12.0)).min_size(vec2(half, 28.0)))
-                    .on_hover_text("실행 취소 (Ctrl+Z)")
-                    .clicked()
-                {
+                // 한국어판: ↶·↷ 기호는 Pretendard에 없어 네모로 보였다. 편집 메뉴와 같은 앱 아이콘을 쓴다.
+                if Button::new("취소").icon(IconId::new("undo-2")).enabled(can_undo).tooltip("실행 취소 (Ctrl+Z)").show(ui).clicked() {
                     let _ = app.run("edit.undo", json!({}));
                 }
-                if ui
-                    .add_enabled(can_redo, egui::Button::new(RichText::new("↷ 다시").color(fg).size(12.0)).min_size(vec2(half, 28.0)))
-                    .on_hover_text("다시 실행 (Ctrl+Shift+Z)")
-                    .clicked()
-                {
+                if Button::new("다시").icon(IconId::new("redo-2")).enabled(can_redo).tooltip("다시 실행 (Ctrl+Shift+Z)").show(ui).clicked() {
                     let _ = app.run("edit.redo", json!({}));
                 }
             });
@@ -91,34 +86,29 @@ pub fn show_strip_in(app: &mut VectorcraftApp, ui: &mut Ui, strip_rect: Rect) {
                 let _ = app.run("view.rulers", json!({}));
             }
 
-            let (label_mm, ab_tip) = app.session.active().map_or_else(
-                || ("라벨 크기 (mm)".to_string(), "열린 문서가 없습니다".to_string()),
-                |d| {
-                    let abs = &d.doc.artboards;
-                    if abs.is_empty() {
-                        ("라벨 크기 (mm)".to_string(), "대지 없음".to_string())
-                    } else if abs.len() == 1 {
-                        let r = abs[0].rect;
-                        let w = pt_to_mm(r.width());
-                        let h = pt_to_mm(r.height());
-                        (format!("라벨: {w:.1}×{h:.1} mm"), format!("대지 1: {w:.1} × {h:.1} mm\n클릭하면 검수 패널을 엽니다"))
-                    } else {
-                        let r = abs[0].rect;
-                        let w = pt_to_mm(r.width());
-                        let h = pt_to_mm(r.height());
-                        let mut lines = Vec::new();
-                        for (idx, a) in abs.iter().enumerate() {
-                            lines.push(format!("대지 {}: {:.1} × {:.1} mm", idx + 1, pt_to_mm(a.rect.width()), pt_to_mm(a.rect.height())));
-                        }
-                        (format!("대지1: {w:.0}×{h:.0} (+{})", abs.len() - 1), lines.join("\n"))
+            // 대지마다 한 줄: 누르면 그 대지가 화면에 꽉 차게 이동하고 검수 패널을 연다.
+            let boards: Vec<craft_geom::Rect> = app.session.active().map_or_else(Vec::new, |d| d.doc.artboards.iter().map(|a| a.rect).collect());
+            if boards.is_empty() {
+                ui.add_enabled(false, egui::Button::new(RichText::new("라벨 크기 (mm)").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0)));
+            }
+            for (idx, r) in boards.iter().enumerate() {
+                let label = if boards.len() == 1 {
+                    format!("라벨: {:.1}×{:.1} mm", pt_to_mm(r.width()), pt_to_mm(r.height()))
+                } else {
+                    format!("대지 {}: {:.1}×{:.1} mm", idx + 1, pt_to_mm(r.width()), pt_to_mm(r.height()))
+                };
+                if ui
+                    .add(egui::Button::new(RichText::new(label).color(fg).size(12.0)).min_size(vec2(btn_w, 28.0)))
+                    .on_hover_text("누르면 이 대지로 이동하고 검수 패널을 엽니다")
+                    .clicked()
+                {
+                    if !app.ui.view.rulers {
+                        let _ = app.run("view.rulers", json!({}));
                     }
-                },
-            );
-            if ui.add(egui::Button::new(RichText::new(label_mm).color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).on_hover_text(ab_tip).clicked() {
-                if !app.ui.view.rulers { let _ = app.run("view.rulers", json!({})); }
-                let _ = app.run("view.fitArtboard", json!({}));
-                if !crate::panel_docking::visible(app, crate::panels::inspector::ID) {
-                    let _ = app.run("inspector.toggle", json!({}));
+                    crate::panels::inspector::fit_rect_on_canvas(app, *r);
+                    if !crate::panel_docking::visible(app, crate::panels::inspector::ID) {
+                        let _ = app.run("inspector.toggle", json!({}));
+                    }
                 }
             }
             if ui.add(egui::Button::new(RichText::new("AI 사본 저장").color(fg).size(12.0)).min_size(vec2(btn_w, 28.0))).on_hover_text("원본 덮어쓰기 방지를 위해 다른 이름으로 AI 저장").clicked() {
@@ -132,8 +122,7 @@ pub fn show_strip_in(app: &mut VectorcraftApp, ui: &mut Ui, strip_rect: Rect) {
             }
 
             ui.separator();
-            let all_btn = egui::Button::new(RichText::new("⊞  전체 도구").color(fg).size(12.5)).min_size(vec2(btn_w, 30.0));
-            if ui.add(all_btn).on_hover_text("전체 도구 모음으로 전환합니다").clicked() {
+            if Button::new("전체 도구").icon(IconId::new("layout-grid")).tooltip("전체 도구 모음으로 전환합니다").show(ui).clicked() {
                 app.ui.quick_tools_mode = false;
                 crate::toolbar::set_shown(app, true);
             }

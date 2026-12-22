@@ -10711,3 +10711,115 @@ file-filter	Applications	응용 프로그램
 	Press Quality	인쇄소 출판 품질
 	Smallest File Size	최소 파일 크기 (확인용)
 	VectorCraft Default	VectorCraft 기본값
+
+# 한국어판 ko.8: 환경설정 남은 번역
+	Double-Click Adds Anchor Points	두 번 클릭으로 고정점 추가
+	Ease Arc Ends Toward the Chord	호 끝을 현 쪽으로 완만하게
+	Paintbrush Click Draws a Dot	페인트브러시 클릭으로 점 찍기
+	Run Startup Scripts	시작 스크립트 실행
+	Anti-Aliased Artwork	아트워크 가장자리 부드럽게(앤티 앨리어싱)
+	Show Contour Gradient Type	윤곽 그레이디언트 유형 표시
+	Show the Home Screen When No Documents Are Open	열린 문서가 없으면 홈 화면 표시
+	Align by Optical Center	시각적 중심으로 정렬
+	Double-Click to Isolate	두 번 클릭으로 격리 모드
+	Trim Inner Stroke Lobes on Tight Curves	급한 곡선에서 선 안쪽 튀어나온 부분 다듬기
+	Alt Key Selects the Menu Bar	Alt 키로 메뉴 막대 선택
+	Show CMYK and Gray Percents as Whole Numbers	CMYK·회색 %를 정수로 표시
+	Pan Without Clicking While Holding Space	Space를 누른 채 클릭 없이 화면 이동
+	Escape Deselects	Esc로 선택 해제
+	Select Inside Unfilled Shapes	칠 없는 도형 안쪽 클릭으로 선택
+	Select Newly Drawn Objects	새로 그린 개체 선택
+	Highlight Similar Objects	비슷한 개체 강조
+	Cmd/Ctrl-Click to Select Objects Behind	Cmd/Ctrl+클릭으로 뒤쪽 개체 선택
+	Keep Handle Angles When Reshaping Segments	선분 모양을 바꿀 때 핸들 각도 유지
+	Anchor Size	고정점 크기
+	Keep Point Type in Place When Changing Alignment	정렬을 바꿀 때 점 문자 위치 유지
+	Enable In-Menu Font Previews	메뉴에서 글꼴 미리 보기
+	Show Samples on White	흰 바탕에 견본 표시
+	Guide Color	안내선 색상
+	Guide Style	안내선 스타일
+	Grid Color	격자 색상
+	Grid Style	격자 스타일
+	Gridline Every	격자선 간격
+	Grids in Back	격자를 맨 뒤에
+	Show Pixel Grid Above 600% Zoom	600% 넘게 확대하면 픽셀 격자 표시
+	Smart Guide Color	스마트 안내선 색상
+	Angle Ticks for Type on a Path	패스 상의 문자 각도 눈금
+	Angle Ticks While Rotating	회전할 때 각도 눈금
+	Force Snap to Grid	항상 격자에 물리기
+	Slice Line Color	분할 영역 선 색상
+	Exceptions	예외
+	Show Centerline Command	중심선 명령 표시
+	Show Artboard Shadows	대지 그림자 표시
+	Tool Icons	도구 아이콘
+	Regular-Width Tab Titles	탭 제목 기본 폭
+	Real-Time Drawing and Editing	그리기·편집 실시간 표시
+	Render Threads	렌더링 스레드
+	Export for Screens: Show Extended Options	화면용 내보내기: 고급 옵션 표시
+	Save Every	자동 저장 간격
+	Recovery Folder	복구 폴더
+	Turn Off Data Recovery for Complex Documents	복잡한 문서는 데이터 복구 끄기
+	Use Fonts Embedded in Imported PDFs	가져온 PDF에 포함된 글꼴 사용
+	Use Standard Sizing When Opening SVG Files	SVG 파일을 열 때 표준 크기 사용
+	Display Bitmaps as Anti-Aliased Images	비트맵을 부드럽게 표시
+	Display Bitmaps as Anti-Aliased Images in Pixel Preview	픽셀 미리 보기에서도 비트맵을 부드럽게 표시
+	Import PDF Text As	PDF 글자 가져오기 방식
+	Include PDF	PDF 포함
+	Legacy Vector Clipboard (No Transparency)	예전 방식 벡터 클립보드(투명도 없음)
+	Graphic Styles Override Character Color	그래픽 스타일이 글자 색보다 우선
+	Override Per-Document Transparency Grid Settings	문서마다 다른 투명 격자 설정 무시
+	Grid Color 1	격자 색상 1
+	Grid Color 2	격자 색상 2
+	Save Files Opened by the Host Page Back Under Their Name	호스트 페이지에서 연 파일을 같은 이름으로 저장
+	Offers a gradient type that follows the outline of the painted shape.	칠한 도형의 윤곽을 따라가는 그레이디언트 유형을 씁니다.
+	Uses enclosed shapes and glyph outlines to find visual centers for Align and Distribute.	정렬·분포할 때 닫힌 모양과 글자 윤곽으로 눈에 보이는 중심을 찾습니다.
+	Move the pointer to pan while holding Space. When off, hold Space and drag with the primary button.	Space를 누른 채 마우스를 움직이면 화면이 이동합니다. 끄면 Space를 누른 채 왼쪽 버튼으로 끌어야 합니다.
+	Double-clicking a path segment with the Direct Selection tool adds an anchor point there.	직접 선택 도구로 패스 선분을 두 번 클릭하면 그 자리에 고정점을 추가합니다.
+	Escape without modifier keys deselects everything when no tool, drag, mode, rotated view or full screen mode is using it.	도구·끌기·모드·회전 보기·전체 화면이 Esc를 쓰지 않을 때, 보조 키 없이 Esc를 누르면 모든 선택을 해제합니다.
+	Use these colors and size in every document that shows the transparency grid.	투명 격자를 보여 주는 모든 문서에 이 색상과 크기를 씁니다.
+	The size of each transparency grid square on screen.	화면에 보이는 투명 격자 한 칸의 크기입니다.
+	The first transparency grid color. Set both colors the same for a solid background.	투명 격자의 첫째 색상입니다. 두 색을 같게 하면 단색 배경이 됩니다.
+	The second transparency grid color. Set both colors the same for a solid background.	투명 격자의 둘째 색상입니다. 두 색을 같게 하면 단색 배경이 됩니다.
+	When Snap to Grid is on, always use the nearest grid line. Turn this off to snap only within two pixels on screen.	격자에 물리기가 켜져 있으면 늘 가장 가까운 격자선에 붙습니다. 끄면 화면에서 2픽셀 안에 있을 때만 붙습니다.
+	Shows Centerline in the Path Precision Tools menu; automation can still use the command while it is hidden.	패스 정밀 도구 메뉴에 중심선을 보여 줍니다. 숨겨도 자동화에서는 이 명령을 쓸 수 있습니다.
+	Shows the shadows around artboards in normal Preview.	일반 미리 보기에서 대지 둘레에 그림자를 보여 줍니다.
+	The pictures the tools are shown with: Classic, the tool icons of version 0.24, or Current.	도구에 쓰는 그림입니다. 클래식(0.24 버전 아이콘) 또는 현재 중에서 고릅니다.
+	Uses a PDF's embedded glyphs for imported text when its font is missing; off, it uses the fallback font.	가져온 글자의 글꼴이 PC에 없으면 PDF에 포함된 글자 모양을 씁니다. 끄면 대체 글꼴을 씁니다.
+	On the desktop, Copy and Cut also give other apps a PDF of the art.	PC에서 복사·잘라내기를 하면 다른 프로그램에도 PDF 형식으로 넘겨줍니다.
+	Preferences File	환경설정 파일
+	Drawing and Editing Paths	패스 그리기와 편집
+	Objects and Transform	개체와 변형
+	Mouse, Trackpad and Keyboard	마우스·트랙패드·키보드
+	Anchor Points, Handles, and Bounding Box Display	고정점·핸들·테두리 상자 표시
+	Enable Rubber Band For	고무줄 미리 보기 사용
+	Type Objects	문자 개체
+	Text Highlights	글자 강조 표시
+	Object Identification	개체 식별
+	Highlights and Labels	강조와 이름표
+	Panels and Tools	패널과 도구
+	Document Tabs	문서 탭
+	Opening Files	파일 열기
+	Wayland X11 XWayland	Wayland X11 XWayland 화면 서버
+	CPU cores	CPU 코어
+	Command-Click to Select Objects Behind	Command+클릭으로 뒤쪽 개체 선택
+	Ctrl-Click to Select Objects Behind	Ctrl+클릭으로 뒤쪽 개체 선택
+	Switch Selection Tools Keeps the Drawing Tool During a Command Hold	Command를 누르는 동안 선택 도구로 바꿔도 그리기 도구 유지
+	Switch Selection Tools Keeps the Drawing Tool During a Ctrl Hold	Ctrl을 누르는 동안 선택 도구로 바꿔도 그리기 도구 유지
+	Scroll Sideways with Command + Wheel	Command+휠로 옆으로 스크롤
+	Scroll Sideways with Ctrl + Wheel	Ctrl+휠로 옆으로 스크롤
+	Artboard Guides with Command + Ruler Drag	Command+눈금자 끌기로 대지 안내선
+	Artboard Guides with Ctrl + Ruler Drag	Ctrl+눈금자 끌기로 대지 안내선
+	Language unavailable	언어를 쓸 수 없음
+	While Let AI agents use this window and Allow Agent Control are on, AI apps on this computer can use this window through vectorcraft-cli mcp. Agents open and save files only in their agent folders, by default Documents/ArtCraft/Agents/VectorCraft.	'AI 에이전트가 이 창 사용'과 '에이전트 제어 허용'이 켜져 있으면 이 PC의 AI 프로그램이 vectorcraft-cli mcp로 이 창을 쓸 수 있습니다. 에이전트는 자기 폴더(기본 Documents/ArtCraft/Agents/VectorCraft)에서만 파일을 열고 저장합니다.
+	Let AI agents use this window	AI 에이전트가 이 창 사용
+	Separate the words with commas.	단어는 쉼표로 구분하세요.
+	Browser storage	브라우저 저장소
+	Automatic Render Threads	렌더링 스레드 자동
+	spelling dictionary hyphenation language download install remove	맞춤법 사전 하이픈 언어 다운로드 설치 제거
+	Transparency Grid Preview	투명 격자 미리 보기
+	Reset All Warning Dialogs	모든 경고 창 다시 보이기
+	Reset All Preferences…	모든 환경설정 초기화…
+	Agents can't change the agent settings: the person sets them in Preferences › AI Integrations.	에이전트는 에이전트 설정을 바꿀 수 없습니다. 사용자가 환경설정 › AI 연동에서 정합니다.
+	The agent settings were changed while automation used this window, so they were put back: only the person at the keyboard can change them. Close Preferences and open it again to change them.	자동화가 이 창을 쓰는 동안 에이전트 설정이 바뀌어서 되돌렸습니다. 이 설정은 사용자만 바꿀 수 있습니다. 바꾸려면 환경설정을 닫았다가 다시 여세요.
+	Language Packs	언어 팩
+	AI Integrations	AI 연동

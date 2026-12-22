@@ -94,6 +94,9 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
+          # '최신 업데이트'가 지금 버전을 알도록 설치 폴더에 태그를 남긴다.
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          [System.IO.File]::WriteAllText("$PWD/dist/.release-tag.txt", "${{ steps.meta.outputs.tag }}", (New-Object System.Text.UTF8Encoding($false)))
           iscc "/DAppVersion=$ver" "packaging/windows/inspector-setup.iss"
 
       - name: GitHub Releases 업로드
@@ -104,7 +107,7 @@ jobs:
           make_latest: true
           body: |
             ### VectorCraft 한국어판 ${{ steps.meta.outputs.version }}
-            - **설치 파일 (`*-Setup.exe`)**: 관리자 권한 없이 현재 사용자 계정에 설치되며 `.ai` / `.pdf` 파일 연결과 시작 메뉴 바로가기가 등록됩니다.
+            - **설치 파일 (`*-Setup.exe`)**: 관리자 권한 없이 현재 사용자 계정에 설치되며 `.ai` / `.pdf` 파일 연결과 시작 메뉴 바로가기가 등록됩니다. 한 번 설치한 뒤에는 시작 메뉴의 **VectorCraft 한국어판 최신 업데이트**로 새 버전을 받습니다.
             - **포터블 (`*-Portable.zip`)**: 설치 없이 압축만 풀어 바로 실행할 수 있습니다.
           files: |
             dist/VectorCraft-Korean-*-x64-Setup.exe

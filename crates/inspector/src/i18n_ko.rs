@@ -31,7 +31,7 @@ impl KoStrings {
     pub const MARKUP_EXPORT_PNG: &'static str = "검수본 PNG 내보내기";
 
     pub const TAB_SELECTION: &'static str = "선택한 것 정보";
-    pub const TAB_SMALL_TEXT: &'static str = "기준보다 작은 글자 찾기(기본 6pt)";
+    pub const TAB_SMALL_TEXT: &'static str = "기준보다 작은 글자 찾기";
     pub const TAB_COMPARE_REV: &'static str = "두 파일 차이 찾기";
     pub const COMPARE_OVERLAY: &'static str = "겹쳐 보기";
     pub const COMPARE_SIDE_BY_SIDE: &'static str = "나란히 보기";

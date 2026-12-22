@@ -31,9 +31,9 @@ pub static CRAFT_FONTS: LazyLock<Vec<EmbeddedFace>> = LazyLock::new(|| {
 /// The bundled Inter Regular, as a fallback face of the interface's font stack: it draws the Latin,
 /// Greek and Cyrillic letters and the symbols (▲ ▼) that the framework's subset of Inter leaves out.
 /// Empty without the `bundled-fonts` feature, and on the desktop when the font folder lacks it.
-static PRETENDARD_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Pretendard-Regular.otf");
-static PRETENDARD_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Pretendard-Medium.otf");
-static PRETENDARD_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Pretendard-SemiBold.otf");
+pub static PRETENDARD_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Pretendard-Regular.otf");
+pub static PRETENDARD_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Pretendard-Medium.otf");
+pub static PRETENDARD_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Pretendard-SemiBold.otf");
 
 pub static INTERFACE_FACES: LazyLock<Vec<EmbeddedFace>> = LazyLock::new(|| {
     const SCRIPTS: &[&str] = &["Kore", "Hang", "Hani", "Latn", "Grek", "Cyrl"];

@@ -1,5 +1,5 @@
 //! 라벨 검수 보조 패널 (검수 › 라벨 검수 열기/닫기, 또는 오른쪽 위 "라벨 검수" 버튼):
-//! - 선택한 것 정보 / 기준보다 작은 글자 찾기(기본 6pt) / 두 파일 차이 찾기 / 바코드 숫자 읽기 / 글자 고치기
+//! - 선택한 것 정보 / 기준보다 작은 글자 찾기(처음 값 6pt) / 두 파일 차이 찾기 / 바코드 숫자 읽기 / 글자 고치기
 //! - 모든 안내 문구는 배경 대비 4.5:1 이상의 고대비 색상으로 그리고, 부연 설명은 ⓘ 아이콘 호버 툴팁에 담는다.
 
 use craft::behavior::Mixed;
@@ -100,6 +100,65 @@ pub(super) fn label_with_info(ui: &mut Ui, title: &str, tip: &str) {
 /// 열린 문서에서 검수에 필요한 스냅샷 추출(살아 있는 글자는 전체, 도형·이미지는 선택된 것 포함).
 pub(crate) fn snapshot(st: &DocState) -> DocumentSnapshot {
     snapshot_of_doc(&st.doc, st.path.as_deref(), Some(st))
+}
+
+/// 스냅샷을 다시 만들어야 하는지 가르는 열쇠: 문서 내용(Arc 주소)·선택·경로가 그대로면 같은 스냅샷을 쓴다.
+#[derive(Clone, PartialEq)]
+struct SnapKey {
+    uid: u64,
+    doc_ptr: usize,
+    selections: u64,
+    selected: Vec<NodeId>,
+    path: Option<String>,
+}
+
+impl SnapKey {
+    fn of(st: &DocState) -> Self {
+        Self {
+            uid: st.uid,
+            doc_ptr: std::sync::Arc::as_ptr(&st.doc) as usize,
+            selections: st.selections,
+            selected: st.selection.objects.clone(),
+            path: st.path.clone(),
+        }
+    }
+}
+
+thread_local! {
+    /// 검수 패널 렉 방지: 화면을 그릴 때마다(초당 수십 번) 문서 전체를 훑지 않고, 문서나 선택이 바뀔 때만 새로 만든다.
+    static SNAP_CACHE: std::cell::RefCell<Option<(SnapKey, std::rc::Rc<DocumentSnapshot>)>> = const { std::cell::RefCell::new(None) };
+    /// 윤곽선 작은 글자 묶음도 문서·기준 pt가 바뀔 때만 다시 계산한다.
+    static OUTLINED_CACHE: std::cell::RefCell<Option<((u64, usize, u64), std::rc::Rc<Vec<OutlinedCluster>>)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn cached_snapshot(st: &DocState) -> std::rc::Rc<DocumentSnapshot> {
+    let key = SnapKey::of(st);
+    SNAP_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some((k, snap)) = c.as_ref()
+            && *k == key
+        {
+            return std::rc::Rc::clone(snap);
+        }
+        let snap = std::rc::Rc::new(snapshot(st));
+        *c = Some((key, std::rc::Rc::clone(&snap)));
+        snap
+    })
+}
+
+fn cached_outlined_small(st: &DocState, min_pt: f64) -> std::rc::Rc<Vec<OutlinedCluster>> {
+    let key = (st.uid, std::sync::Arc::as_ptr(&st.doc) as usize, min_pt.to_bits());
+    OUTLINED_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some((k, v)) = c.as_ref()
+            && *k == key
+        {
+            return std::rc::Rc::clone(v);
+        }
+        let v = std::rc::Rc::new(collect_clustered_outlined_small(&st.doc, min_pt));
+        *c = Some((key, std::rc::Rc::clone(&v)));
+        v
+    })
 }
 
 pub(crate) fn snapshot_of_doc(doc: &Document, path: Option<&str>, st: Option<&DocState>) -> DocumentSnapshot {
@@ -226,6 +285,21 @@ enum Action {
     SetMin(f64),
 }
 
+/// 대지 같은 큰 영역을 화면에 꽉 차게 보여 준다(확대·축소 둘 다).
+pub(crate) fn fit_rect_on_canvas(app: &mut VectorcraftApp, r: Rect) {
+    if let Some(v) = app.view_mut() {
+        v.center = Point::new((r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5);
+        let canvas_w = f64::from(v.rect.width().max(240.0));
+        let canvas_h = f64::from(v.rect.height().max(240.0));
+        let padded_w = (r.width() + 36.0).max(24.0);
+        let padded_h = (r.height() + 36.0).max(24.0);
+        v.zoom = (canvas_w / padded_w).min(canvas_h / padded_h).clamp(0.05, 16.0);
+        v.fit_zoom = None;
+        v.fitted = true;
+        v.moved = Some(crate::state::ViewMove::Jump);
+    }
+}
+
 fn focus_on_canvas(app: &mut VectorcraftApp, node_id: Option<u64>, bounds_pt: Option<[f64; 4]>) {
     if let Some(id) = node_id {
         let _ = app.run("select.set", json!({ "ids": [id] }));
@@ -261,7 +335,7 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         return;
     };
     let uid = st.uid;
-    let snap = snapshot(st);
+    let snap = cached_snapshot(st);
     let min_pt = app.session.prefs.inspector_min_pt;
     let mut action: Option<Action> = None;
 
@@ -338,6 +412,33 @@ fn selection_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot,
     if nodes.is_empty() {
         ui.label(RichText::new("캔버스에서 확인할 글자나 객체를 클릭하세요.").color(sub));
         return;
+    }
+    // 윤곽선(아웃라인) 조각을 고르면 고른 것 전체 테두리로 예상 글자 크기를 보여 준다.
+    // 세로로 돌린 라벨도 있어서 짧은 변을 글자 높이로 본다.
+    let mut outlined_box: Option<[f64; 4]> = None;
+    for node in &nodes {
+        if matches!(inspect_node(node).text_status, TextInspectionStatus::OutlinedLabel(_)) {
+            let b = node.bounds_pt;
+            outlined_box = Some(match outlined_box {
+                None => b,
+                Some(a) => [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])],
+            });
+        }
+    }
+    if let Some(b) = outlined_box {
+        let w_mm = pt_to_mm((b[2] - b[0]).abs());
+        let h_mm = pt_to_mm((b[3] - b[1]).abs());
+        let est = estimated_outlined_pt(w_mm.min(h_mm));
+        ui.group(|ui| {
+            let line = format!("윤곽선 글자 예상 크기: 약 {est:.1} pt");
+            if est < min_pt {
+                ui.label(RichText::new(format!("{line}  ▼ 기준 {min_pt:.1} pt 미만")).color(red).strong().size(13.5));
+            } else {
+                ui.label(RichText::new(line).color(fg).strong().size(13.5));
+            }
+            ui.label(RichText::new(format!("고른 영역: {w_mm:.2} × {h_mm:.2} mm")).color(sub))
+                .on_hover_text("글자 모양(곡선)의 높이로 짐작한 값이라 실제 pt와 조금 다를 수 있어요. 한 글자나 한 줄을 골랐을 때 가장 정확해요.");
+        });
     }
     for node in nodes {
         let info = inspect_node(node);
@@ -428,14 +529,35 @@ fn small_text_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot
     label_with_info(
         ui,
         KoStrings::TAB_SMALL_TEXT,
-        "정한 기준(기본 6pt)보다 작은 살아 있는 글자를 모두 찾아 주며, 항목을 누르면 그 글자로 화면이 이동합니다. 기준값은 환경설정에 자동 저장됩니다.",
+        "정한 기준(처음 값 6pt, 바꾸면 자동 저장)보다 작은 살아 있는 글자를 모두 찾아 주며, 항목을 누르면 그 글자로 화면이 이동합니다.",
     );
     let mut action = None;
-    let mut v = min_pt;
+    // 기준 크기: 끌어서 바꾸는 칸 대신 숫자를 지우고 바로 칠 수 있는 입력칸 + −/+ 버튼.
+    let fmt_pt = |x: f64| if (x - x.round()).abs() < 1e-9 { format!("{x:.0}") } else { format!("{x:.1}") };
+    let tid = egui::Id::unique("vectorcraft-inspector-min-pt-text");
+    let mut text = ui.data(|d| d.get_temp::<String>(tid)).unwrap_or_else(|| fmt_pt(min_pt));
     ui.horizontal(|ui| {
         ui.label(RichText::new(KoStrings::SMALL_TEXT_LIMIT_LABEL).color(fg));
-        if ui.add(egui::DragValue::new(&mut v).range(1.0..=200.0).speed(0.1).suffix(" pt")).changed() {
-            action = Some(Action::SetMin(v));
+        if ui.small_button("−").on_hover_text("0.5 pt 줄이기").clicked() {
+            action = Some(Action::SetMin((min_pt - 0.5).max(1.0)));
+            ui.data_mut(|d| d.remove::<String>(tid));
+        }
+        let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(42.0));
+        ui.label(RichText::new("pt").color(fg));
+        if ui.small_button("+").on_hover_text("0.5 pt 늘리기").clicked() {
+            action = Some(Action::SetMin((min_pt + 0.5).min(200.0)));
+            ui.data_mut(|d| d.remove::<String>(tid));
+        } else if r.has_focus() {
+            if r.changed()
+                && let Ok(x) = text.trim().replace(',', ".").parse::<f64>()
+                && (1.0..=200.0).contains(&x)
+                && (x - min_pt).abs() > 1e-9
+            {
+                action = Some(Action::SetMin(x));
+            }
+            ui.data_mut(|d| d.insert_temp(tid, text.clone()));
+        } else {
+            ui.data_mut(|d| d.remove::<String>(tid));
         }
     });
     let mut include_outlined = app.ui.inspector.include_outlined_estimate;
@@ -447,10 +569,10 @@ fn small_text_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot
         app.ui.inspector.include_outlined_estimate = include_outlined;
     }
     let small = find_small_text_nodes(snap, min_pt);
-    let outlined_small: Vec<OutlinedCluster> = if include_outlined {
-        app.session.active().map_or_else(Vec::new, |st| collect_clustered_outlined_small(&st.doc, min_pt))
+    let outlined_small: std::rc::Rc<Vec<OutlinedCluster>> = if include_outlined {
+        app.session.active().map_or_else(|| std::rc::Rc::new(Vec::new()), |st| cached_outlined_small(st, min_pt))
     } else {
-        Vec::new()
+        std::rc::Rc::new(Vec::new())
     };
 
     if small.is_empty() && outlined_small.is_empty() {
@@ -473,7 +595,7 @@ fn small_text_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot
                     ui.end_row();
                 }
             }
-            for n in outlined_small {
+            for n in outlined_small.iter() {
                 let h_mm = pt_to_mm((n.bounds_pt[3] - n.bounds_pt[1]).abs());
                 let est_pt = estimated_outlined_pt(h_mm);
                 ui.label(RichText::new(format!("약 {est_pt:.1} pt")).color(red).strong());

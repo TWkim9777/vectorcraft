@@ -5,14 +5,18 @@
 
 use std::sync::Arc;
 
-use craft::ui::fonts::{CjkRows, Family, FontFetcher, I18nScripts, SEMIBOLD, UiFonts};
+use craft::ui::fonts::{CjkRows, Family, FontFetcher, FontRef, I18nScripts, SEMIBOLD, UiFonts};
 
 use crate::i18n::{Lang, LangExt};
 
 /// The interface fonts configuration. Characters no face covers are looked up in the installed
 /// system fonts on native; the web build has the faces its server offers instead.
 pub fn ui_fonts() -> UiFonts<'static> {
+    // 한국어판: Pretendard가 한글뿐 아니라 영문·괄호·숫자까지 먼저 그리게 맨 앞에 둔다.
+    // 한글만 Pretendard, "(F)" 같은 영문은 Inter로 그리면 두 글꼴의 기준선이 달라 메뉴 글자 높이가 어긋난다.
     let fonts = UiFonts::new(&I18nScripts)
+        .app_face("Pretendard", egui::FontData::from_static(vectorcraft_text::PRETENDARD_REGULAR), &[FontRef::proportional()])
+        .app_face("Pretendard-SemiBold", egui::FontData::from_static(vectorcraft_text::PRETENDARD_SEMIBOLD), &[FontRef::named(SEMIBOLD)])
         .craft_faces(&vectorcraft_text::INTERFACE_FACES)
         .craft_faces(&vectorcraft_text::CRAFT_FONTS)
         .family(Family::monospace())
