@@ -11904,3 +11904,103 @@ fn an_objects_on_path_click_says_why_it_attached_nothing_until_one_attaches() {
     click(&mut app, 200.0, 250.0);
     assert!(app.ui.status.contains("an object already on a path can't be attached again"), "the refusal replaces the guidance: {}", app.ui.status);
 }
+
+/// 한국어판: 위 레이어의 안내선 상자(패스로 만든 안내선)가 끄는 그림을 둘러싸고 있어도, 선이 지나는 띠에 닿지
+/// 않으면 끌기 레이어로 그린다. 예전에는 안내선 상자 전체가 그림 위에 있는 것으로 세어 매 프레임을 통째로 그렸다.
+#[test]
+fn a_drag_inside_a_guide_box_draws_in_layers() {
+    keeping_fonts_and_color_settings(a_drag_inside_a_guide_box);
+}
+
+/// `doc`의 맨 위 레이어에 `r` 모양 안내선을 더한다.
+fn with_guide_box(doc: &mut vectorcraft_doc::Document, r: craft_geom::Rect) {
+    use vectorcraft_color::{Color, Paint};
+    let top = doc.add_layer(Some("Guides"));
+    let mut n = Node::path(doc.alloc_id(), craft_geom::shapes::rectangle(r), vectorcraft_doc::Appearance::basic(Paint::None, Paint::solid(Color::rgb(0.3, 1.0, 1.0)), 1.0));
+    if let NodeKind::Path { guide, .. } = &mut n.kind {
+        *guide = true;
+    }
+    doc.insert(Some(top), usize::MAX, n).unwrap();
+}
+
+fn a_drag_inside_a_guide_box() {
+    for guide in [false, true] {
+        guide_box_drag(guide);
+    }
+}
+
+fn guide_box_drag(guide: bool) {
+    let (_, key) = pan_doc();
+    let (mut doc, [red, _, _]) = drag_doc();
+    if guide {
+        with_guide_box(&mut doc, craft_geom::Rect::new(4.0, 4.0, 252.0, 124.0));
+    }
+    let mut r = vectorcraft_render::Renderer::new();
+    let mut kept = None;
+    render_job(&mut r, &mut kept, &pan_job(&std::sync::Arc::new(doc.clone()), &key, (0.5, 0.25)));
+    for (k, expected) in [(1u64, (1, 1, true)), (2, (0, 0, true)), (3, (0, 0, true))] {
+        // 옆으로만 끈다: 빨간 상자가 안내선 띠(아래 124pt)에 닿으면 그 프레임은 통째로 그리는 게 맞다.
+        let job = drag_job(&moved_in(&doc, &[red], (3.0 * k as f64, 0.0)), &key, key.revision + k, (0.5, 0.25));
+        let (whole, layers, reused, off) = drag_step(&mut r, &mut kept, &job, &[red]);
+        assert_eq!((whole, layers, reused), expected, "guide {guide}, frame {k}");
+        assert_matches_a_fresh_render(off, &format!("frame {k}"));
+    }
+}
+
+/// 한국어판 측정용(평소엔 건너뜀): 점 4000개짜리 그림을 1600×900 화면에서 끌 때 한 프레임 그리는 시간.
+/// `cargo test -p vectorcraft-ui-egui --release -- --ignored --nocapture drag_of_dots_bench`
+#[test]
+#[ignore]
+fn drag_of_dots_bench() {
+    keeping_fonts_and_color_settings(|| {
+        use vectorcraft_color::{Color, Paint};
+        let (_, key) = pan_doc();
+        // case 0: 위에 겹친 게 없음, 1: 안내선 상자(고친 뒤 띠만 셈), 2: 칠 있는 작은 상자가 점 위에 겹침(예전처럼 매번 통째로)
+        let build = |case: u8| {
+            let mut d = vectorcraft_doc::Document::new(800.0, 450.0);
+            let bottom = d.layers[0].id;
+            let bg = Node::path(d.alloc_id(), craft_geom::shapes::rectangle(craft_geom::Rect::new(0.0, 0.0, 800.0, 450.0)), vectorcraft_doc::Appearance::basic(Paint::solid(Color::rgb(0.0, 0.4, 0.7)), Paint::None, 0.0));
+            d.insert(Some(bottom), usize::MAX, bg).unwrap();
+            let mut dots = vec![];
+            for i in 0..4000 {
+                let (x, y) = (100.0 + f64::from(i % 80) * 3.0, 80.0 + f64::from(i / 80) * 5.0);
+                let c = Node::path(d.alloc_id(), craft_geom::shapes::ellipse(craft_geom::Rect::new(x, y, x + 2.2, y + 2.2)), vectorcraft_doc::Appearance::basic(Paint::solid(Color::rgb(0.9, 0.1, 0.1)), Paint::None, 0.0));
+                dots.push(std::sync::Arc::new(c));
+            }
+            let g = Node::group(d.alloc_id(), dots);
+            let gid = d.insert(Some(bottom), usize::MAX, g).unwrap();
+            if case == 1 {
+                with_guide_box(&mut d, craft_geom::Rect::new(10.0, 10.0, 790.0, 440.0));
+            }
+            if case == 2 {
+                let top = d.add_layer(Some("Above"));
+                let sq = Node::path(d.alloc_id(), craft_geom::shapes::rectangle(craft_geom::Rect::new(150.0, 150.0, 160.0, 160.0)), vectorcraft_doc::Appearance::basic(Paint::solid(Color::rgb(0.0, 0.0, 0.0)), Paint::None, 0.0));
+                d.insert(Some(top), usize::MAX, sq).unwrap();
+            }
+            (d, gid)
+        };
+        for case in [0u8, 1, 2] {
+            let (doc, gid) = build(case);
+            let mut r = vectorcraft_render::Renderer::new();
+            let mut kept = None;
+            let job_at = |doc: &std::sync::Arc<vectorcraft_doc::Document>, rev: u64| {
+                let mut job = drag_job(doc, &key, rev, (0.0, 0.0));
+                (job.key.w, job.key.h, job.w, job.h, job.key.zoom) = (1600, 900, 1600, 900, 2.0);
+                job.view = Affine::scale(2.0);
+                job
+            };
+            let mut first = job_at(&std::sync::Arc::new(doc.clone()), key.revision);
+            (first.key.interacting, first.key.dragging, first.opts.interacting, first.opts.dragging) = (false, false, false, false);
+            render_job(&mut r, &mut kept, &first);
+            let mut times = vec![];
+            for k in 1..=12u64 {
+                let job = job_at(&moved_in(&doc, &[gid], (3.0 * k as f64, 1.0 * k as f64)), key.revision + k);
+                let t = std::time::Instant::now();
+                render_job(&mut r, &mut kept, &job);
+                times.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            let rest: f64 = times[1..].iter().sum::<f64>() / (times.len() - 1) as f64;
+            println!("case={case}: first drag frame {:.1} ms, later frames avg {:.1} ms", times[0], rest);
+        }
+    });
+}

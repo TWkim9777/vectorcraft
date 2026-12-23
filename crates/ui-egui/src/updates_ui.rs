@@ -642,7 +642,7 @@ mod tests {
         assert_eq!(opened, 0, "a nightly opens no update dialog on its own");
         // Asked to check, it says who manages its updates instead of asking about a release.
         check(&mut app).unwrap();
-        assert!(app.dialogs().unwrap().with(|h| h.is_open::<HostedAlert>()), "the check names ArtCraft Launcher");
+        assert!(app.dialogs().unwrap().with(|h| h.is_open::<craft::ui::dialog::HostedAlert>()), "the check names ArtCraft Launcher");
     }
 
     #[test]

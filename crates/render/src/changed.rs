@@ -316,6 +316,37 @@ impl crate::Renderer {
         Some(b.inflate(reach, reach))
     }
 
+    /// 한국어판: 칠이 없는 패스(패스로 만든 안내선, 선만 있는 상자)가 그려지는 띠: 마디 사이 구간마다 그 구간의 상자를
+    /// 선이 퍼지는 만큼 키운 것. 큰 상자 모양 안내선이 그 안을 끄는 그림 위에 있다고 세지 않게 한다. 칠·효과가 있거나
+    /// 구간이 너무 많으면 None(상자 하나로 잰다).
+    fn stroke_bands(&mut self, symbols: &SymbolBoxes, n: &Arc<Node>, around: &mut Around) -> Option<Vec<Rect>> {
+        const MOST_BANDS: usize = 64;
+        let NodeKind::Path { path, guide, .. } = &n.kind else { return None };
+        if crate::fx::has_fx(n) || crate::fx::has_object_fx(n) {
+            return None;
+        }
+        let filled = n.appearance.items.iter().any(|i| matches!(i, AppearanceItem::Fill(_)) && i.visible() && !i.paint().is_none());
+        if !*guide && filled {
+            return None;
+        }
+        let bp = path.to_bezpath();
+        let segs: Vec<_> = bp.segments().collect();
+        if segs.is_empty() || segs.len() > MOST_BANDS {
+            return None;
+        }
+        // 안내선은 화면에서 1.5픽셀 굵기로 그려진다. 그 밖의 선은 넓어진 선 폭만큼.
+        let reach = if *guide {
+            4.0 * around.symbol_reach.px
+        } else {
+            let (reach, _) = widened_reach(n, true, symbols, None, &mut around.symbol_reach, 0);
+            if !(reach.is_finite() && reach < UNMEASURED_REACH) {
+                return None;
+            }
+            reach + 2.0 * around.symbol_reach.px
+        };
+        Some(segs.iter().map(|seg| craft_geom::Shape::bounding_box(seg).inflate(reach, reach)).collect())
+    }
+
     /// Count translucent paints in moved art. A faded object draws as one paint.
     /// A faded clipping path draws its fill and stroke separately.
     fn translucent_in(&mut self, symbols: &SymbolBoxes, n: &Arc<Node>, clipping: bool, around: &mut Around) {
@@ -361,6 +392,11 @@ impl crate::Renderer {
                 self.translucent_in(symbols, n, false, around);
             } else if let Some(m) = members(n).filter(|_| around.within.contains(&n.id) || around.seen && n.extras().trace.is_none()) {
                 self.drawn_around_in(symbols, doc, opts, m, around);
+            } else if around.seen
+                && let Some(bands) = self.stroke_bands(symbols, n, around)
+            {
+                // 한국어판: 칠 없는 선(안내선 상자 등)은 상자 전체가 아니라 선이 지나는 띠만 위에 있는 것으로 센다.
+                around.above.extend(bands);
             } else if around.seen
                 && let Some(b) = self.drawn_box(symbols, n, around)
             {
