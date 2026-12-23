@@ -246,9 +246,27 @@ impl StackDialog for MissingFontsDialog {
                     }
                     for f in fonts.iter() {
                         let (note, tone) = crate::find_font::font_note(f);
-                        let name = format!("{} {}{note}", f["family"].as_str().unwrap_or_default(), f["style"].as_str().unwrap_or_default());
+                        let family = f["family"].as_str().unwrap_or_default();
+                        let name = format!("{} {}{note}", family, f["style"].as_str().unwrap_or_default());
                         Text::new(name).tone(tone).show(ui);
                         let files = files_for(found, f);
+                        // 한국어판: 찾은 파일이 없을 때 이 글꼴을 어디서 구할 수 있는지 알려 준다(내려받기는 하지 않음).
+                        if files.is_empty() && !cfg!(test) {
+                            match crate::font_sources::source_of(family) {
+                                crate::font_sources::FontSource::Free(url) => {
+                                    Row::new().show(ui, |ui, _| {
+                                        Text::new("무료 글꼴이에요.").shade(Shade::Muted).show(ui);
+                                        if clicked(&Button::new("공식 배포 페이지 열기").id_salt(format!("free-{family}")).tooltip(url).show(ui)) {
+                                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                                        }
+                                    });
+                                }
+                                crate::font_sources::FontSource::Paid => {
+                                    Text::new("유료 글꼴이라 받을 수 없어요. 디자이너에게 아웃라인 파일을 요청하세요.").shade(Shade::Muted).show(ui);
+                                }
+                                crate::font_sources::FontSource::Unknown => {}
+                            }
+                        }
                         for file in files {
                             let path = file.as_str().unwrap_or_default();
                             let label = std::path::Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
@@ -287,6 +305,15 @@ impl StackDialog for MissingFontsDialog {
                     });
                     for line in &lines {
                         Text::new(line.clone()).shade(Shade::Muted).show(ui);
+                    }
+                    // 한국어판: '찾은 글꼴 넣기'가 왜 눌리지 않는지 버튼 바로 위에 보여 준다.
+                    if !can_add && !searching && !cfg!(test) {
+                        let why = if any_found {
+                            "넣을 글꼴 파일에 체크해야 '찾은 글꼴 넣기'를 누를 수 있어요."
+                        } else {
+                            "아직 찾은 글꼴 파일이 없어서 '찾은 글꼴 넣기'를 누를 수 없어요. '폴더에서 찾기…'로 PC에 있는 글꼴 파일을 먼저 찾아 주세요."
+                        };
+                        Text::new(why).shade(Shade::Muted).show(ui);
                     }
                     // Once files are found: what copying them means.
                     if any_found {

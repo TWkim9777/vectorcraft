@@ -47,6 +47,7 @@ pub mod export_progress;
 mod fields;
 mod file_asks;
 pub mod find_font;
+pub(crate) mod font_sources;
 pub mod font_menu;
 mod font_studio;
 mod frame_rate;

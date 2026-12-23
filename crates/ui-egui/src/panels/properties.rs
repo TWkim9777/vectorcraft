@@ -560,12 +560,13 @@ fn heading(first: Option<&vectorcraft_doc::Node>, n_sel: usize, editing_artboard
 /// 클릭하면 속성 패널 맨 위에 바로 보이는 요약 정보:
 /// - 공통: 가로 × 세로 (mm), 칠·선 색상 (CMYK %)
 /// - 글자: 글꼴 이름, 글자 크기 (pt 및 mm), 장평 (%), 자간
-fn quick_inspect_summary(app: &VectorcraftApp, ui: &mut Ui) {
-    let Some(st) = app.session.active() else { return };
-    if st.selection.objects.is_empty() {
+fn quick_inspect_summary(app: &mut VectorcraftApp, ui: &mut Ui) {
+    if app.session.active().is_none_or(|st| st.selection.objects.is_empty()) {
         return;
     }
-    let bounds = st.doc.bounds_of(&st.selection.objects, true);
+    // 한국어판 ko.10: 크기는 캔버스가 쓰는 캐시(문서가 바뀔 때만 다시 잼)에서 읽는다. 예전엔 매 프레임 선택한 것 전체의
+    // 보이는 테두리를 새로 재서, 큰 그룹·윤곽선을 고르거나 끌 때 검수 패널을 꺼도 버벅였다.
+    let bounds = app.selection_bounds();
     let first = first_selected(app);
     let text_color = if ui.visuals().dark_mode {
         egui::Color32::from_rgb(240, 244, 250)
