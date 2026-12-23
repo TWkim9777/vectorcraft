@@ -10823,3 +10823,20 @@ file-filter	Applications	응용 프로그램
 	The agent settings were changed while automation used this window, so they were put back: only the person at the keyboard can change them. Close Preferences and open it again to change them.	자동화가 이 창을 쓰는 동안 에이전트 설정이 바뀌어서 되돌렸습니다. 이 설정은 사용자만 바꿀 수 있습니다. 바꾸려면 환경설정을 닫았다가 다시 여세요.
 	Language Packs	언어 팩
 	AI Integrations	AI 연동
+# 한국어판 ko.11: 누락된 글꼴 내려받기(원본 업데이트)
+	Can be downloaded from {source} (license {license}, {size})	{source}에서 받을 수 있어요(라이선스 {license}, {size})
+	Download gets the font files from the internet and installs them for every Craft app.	내려받기를 누르면 인터넷에서 글꼴 파일을 받아 모든 Craft 앱에 설치해요.
+	Download gets the font files from the internet and installs them for every Craft app. It also turns on font and language pack downloads in every Craft app.	내려받기를 누르면 인터넷에서 글꼴 파일을 받아 모든 Craft 앱에 설치해요. 모든 Craft 앱의 글꼴·언어 팩 내려받기도 켜져요.
+	Font and language pack downloads are turned off in every Craft app.	모든 Craft 앱에서 글꼴·언어 팩 내려받기가 꺼져 있어요.
+	Turn On Font and Language Pack Downloads	글꼴·언어 팩 내려받기 켜기
+	Font download	글꼴 내려받기
+	Stopping…	멈추는 중…
+	Downloading…	내려받는 중…
+	{percent}%	{percent}%
+	Stop Download	내려받기 멈추기
+	Couldn't download this font: {error}	이 글꼴을 내려받지 못했어요: {error}
+	Not available to download	내려받을 수 없는 글꼴
+	Download {font}	{font} 내려받기
+	The list of fonts to download couldn't be read: {error}	내려받을 글꼴 목록을 읽지 못했어요: {error}
+	Download All	모두 내려받기
+	This PDF can also open with its text as outlines, which keep the shapes of the fonts it embeds (Preferences › File Handling › Import PDF Text As).	이 PDF는 글자를 윤곽선으로 바꿔 열 수도 있어요. 그러면 PDF에 들어 있는 글꼴 모양이 그대로 남아요(환경설정 › 파일 처리 › PDF 글자 가져오기 방식).

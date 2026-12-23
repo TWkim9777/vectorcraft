@@ -66,7 +66,9 @@ pub struct IccProfile {
     /// The file it was loaded from (empty for profiles made in code).
     source: Vec<u8>,
     identity: OnceLock<String>,
-    /// Whether the original file matches a generated CMYK profile byte for byte.
+    /// The built-in CMYK space whose name is this CMYK profile's description.
+    described_cmyk: Option<&'static str>,
+    /// Whether the profile matches the one generated for that space byte for byte.
     generated_cmyk: OnceLock<bool>,
     /// The source black in linear ProPhoto, measured with each intent's transform.
     source_black: [OnceLock<Option<f32>>; 4],
@@ -75,6 +77,10 @@ pub struct IccProfile {
     srgb: ColorProfile,
     to_srgb: [OnceLock<Xf>; 4],
     from_srgb: [OnceLock<Xf>; 4],
+    /// sRGB → this profile through the linear connection with black-point compensation, by intent.
+    /// Cached here rather than on the shared sRGB profile so transforms for a transient destination
+    /// profile are released with it.
+    from_srgb_bpc: [OnceLock<Option<Arc<SameModel>>>; 4],
     /// Direct transforms into other RGB profiles ([`Self::to_rgb_of`]), by destination, intent
     /// and black-point compensation.
     direct: Mutex<Vec<(DirectKey, Option<Arc<Direct>>)>>,
@@ -101,6 +107,12 @@ impl std::fmt::Debug for IccProfile {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// How many times this thread compared a whole profile with other bytes.
+    pub(super) static SOURCE_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn text(t: &Option<ProfileText>) -> Option<String> {
     match t.as_ref()? {
         ProfileText::PlainString(s) => Some(s.clone()),
@@ -124,7 +136,10 @@ impl IccProfile {
             DataColorSpace::Gray => ProfileKind::Gray,
             other => return Err(CmsError::Unsupported(format!("profile colour space {other:?} is not RGB, CMYK or Gray"))),
         };
-        let name = name.or_else(|| text(&profile.description)).unwrap_or_else(|| format!("Untitled {kind:?} profile"));
+        let description = text(&profile.description);
+        let described_cmyk =
+            description.as_deref().filter(|_| kind == ProfileKind::Cmyk).and_then(|d| super::BUILTIN_CMYK.into_iter().find(|name| *name == d));
+        let name = name.or(description).unwrap_or_else(|| format!("Untitled {kind:?} profile"));
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Ok(Self {
             name,
@@ -132,6 +147,7 @@ impl IccProfile {
             kind,
             source: Vec::new(),
             identity: OnceLock::new(),
+            described_cmyk,
             generated_cmyk: OnceLock::new(),
             source_black: Default::default(),
             catalog_lifetime: CatalogLifetime(false),
@@ -139,6 +155,7 @@ impl IccProfile {
             srgb: ColorProfile::new_srgb(),
             to_srgb: Default::default(),
             from_srgb: Default::default(),
+            from_srgb_bpc: Default::default(),
             direct: Mutex::new(Vec::new()),
             same_model: Mutex::new(Vec::new()),
         })
@@ -168,6 +185,17 @@ impl IccProfile {
         if self.source.is_empty() { encode(&self.profile) } else { Ok(self.source.clone()) }
     }
 
+    fn matches_source_bytes(&self, bytes: &[u8]) -> bool {
+        #[cfg(test)]
+        SOURCE_COMPARISONS.with(|count| count.set(count.get() + 1));
+        if self.source.is_empty() { self.bytes().is_ok_and(|encoded| encoded == bytes) } else { self.source == bytes }
+    }
+
+    /// Whether this is the file written for the built-in RGB space `name`.
+    pub(super) fn is_file_of_builtin(&self, name: &str) -> bool {
+        super::BUILTIN_RGB.contains(&name) && super::builtin_icc_bytes(name).is_ok_and(|file| self.matches_source_bytes(&file))
+    }
+
     pub(super) fn identity(&self) -> &str {
         self.identity.get_or_init(|| {
             let digest = if self.source.is_empty() { encode(&self.profile).map(Sha256::digest) } else { Ok(Sha256::digest(&self.source)) };
@@ -178,16 +206,24 @@ impl IccProfile {
         })
     }
 
+    /// Whether this is the profile generated for the built-in CMYK space `name`, byte for byte. A
+    /// generated profile's description is the name of its space, so one with another description
+    /// is never compared.
+    pub(super) fn is_builtin_cmyk(&self, name: &str) -> bool {
+        self.described_cmyk == Some(name) && self.matches_generated_cmyk()
+    }
+
+    /// Whether the bytes are those generated for the built-in CMYK space the description names.
+    /// They are compared once for each profile.
+    fn matches_generated_cmyk(&self) -> bool {
+        *self.generated_cmyk.get_or_init(|| {
+            self.described_cmyk.is_some_and(|name| super::builtin_icc_bytes(name).is_ok_and(|generated| self.matches_source_bytes(&generated)))
+        })
+    }
+
     /// The generated perceptual and saturation tables already map zero to press black.
     fn has_generated_cmyk_tables(&self) -> bool {
-        *self.generated_cmyk.get_or_init(|| {
-            self.kind == ProfileKind::Cmyk
-                && !self.source.is_empty()
-                && text(&self.profile.description).is_some_and(|name| {
-                    super::BUILTIN_CMYK.contains(&name.as_str())
-                        && super::builtin_icc_bytes(&name).is_ok_and(|generated| generated.as_ref() == self.source.as_slice())
-                })
-        })
+        !self.source.is_empty() && self.matches_generated_cmyk()
     }
 
     fn layout(&self) -> Layout {
@@ -262,6 +298,28 @@ impl IccProfile {
         let mut dst = vec![0.0f32; self.channels()];
         xf.transform(&rgb, &mut dst).ok()?;
         Some(dst.into_iter().map(|x| x.clamp(0.0, 1.0)).collect())
+    }
+
+    /// sRGB → device values with black-point compensation when `bpc` asks for it and the intent is
+    /// not absolute. Uses the same ProPhoto connection and black-point remap as the other ICC paths,
+    /// so an RGB colour separates into an output profile as LittleCMS/Illustrator does.
+    pub fn from_srgb_with_bpc(&self, rgb: [f32; 3], intent: Intent, bpc: bool) -> Option<Vec<f32>> {
+        if !bpc || intent == Intent::AbsoluteColorimetric {
+            return self.from_srgb(rgb, intent);
+        }
+        let transform = self.from_srgb_bpc[intent_index(intent)]
+            .get_or_init(|| {
+                let source = super::builtin_rgb_cache(super::SRGB)?;
+                source.build_model_transform(self, intent, true).map(Arc::new)
+            })
+            .clone()?;
+        let mut linear = [0.0f32; 3];
+        transform.into.transform(&rgb, &mut linear).ok()?;
+        let [from, to] = transform.black.unwrap_or_default();
+        let linear = remap_black(linear, from, to).map(|x| x.clamp(0.0, 1.0));
+        let mut out = vec![0.0f32; self.channels()];
+        transform.out_of.transform(&linear, &mut out).ok()?;
+        Some(out.into_iter().map(|x| x.clamp(0.0, 1.0)).collect())
     }
 
     /// Device values (RGB / CMYK / Gray, 0..1) → `dest`'s RGB, converted directly with `intent`:
@@ -743,4 +801,18 @@ pub(crate) fn localized_text_fits(bytes: &[u8]) -> bool {
         }
     }
     true
+}
+
+#[test]
+fn compensated_srgb_separation_caches_with_the_destination_profile() {
+    let source = super::builtin_rgb_cache(super::SRGB).unwrap();
+    let bytes = super::icc_bytes(super::GENERIC_CMYK).unwrap();
+    let destination = IccProfile::from_bytes(None, &bytes).unwrap();
+    let id = destination.cache_id();
+    assert!(destination.from_srgb_with_bpc([0.0, 0.0, 1.0], Intent::RelativeColorimetric, true).is_some());
+    assert!(destination.from_srgb_bpc[intent_index(Intent::RelativeColorimetric)].get().is_some(), "the destination keeps its transform");
+    assert!(
+        source.same_model.lock().unwrap().iter().all(|(key, _)| key.0 != id),
+        "the shared sRGB profile does not keep transforms for a destination profile"
+    );
 }

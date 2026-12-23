@@ -25,14 +25,17 @@ use craft_svg::write::SvgWriter;
 
 use crate::css::{self, Props, blend_css, css_string, font_descriptor};
 
+mod images;
 mod nodes;
 mod output;
 mod paint;
 mod text;
 mod variables;
 
+pub(crate) use images::SHARED_IMAGE;
+use images::{ImageLog, ImageTag};
 pub(crate) use nodes::{MASK_FLAGS, Reuse};
-use nodes::{SymbolDef, SymbolKey};
+use nodes::{MaskLog, SharedMasks, SymbolDef, SymbolKey};
 use output::{entity_value, latin1_refs, valid_xml_value, xml_attr_escape, xml_text};
 pub(crate) use output::{object_id_name, sanitize_id};
 use text::FontUse;
@@ -187,6 +190,8 @@ fn write(
         anonymous: false,
         suppress_identity: false,
         knockout_filters: HashMap::new(),
+        masks: MaskLog::default(),
+        shared_masks: SharedMasks::new(),
         region_boxes: None,
         art_reach: HashMap::new(),
         warnings: vec![],
@@ -204,10 +209,8 @@ fn write(
         symbol_nodes: 0,
         inline_graphic: false,
         fonts: Vec::new(),
-        shared_images: HashMap::new(),
-        colorized_counts: HashMap::new(),
-        colorized_hrefs: HashMap::new(),
-        shared_colorized: HashMap::new(),
+        images: ImageLog::default(),
+        colorized: HashMap::new(),
         layer_nest: 0,
         non_latin1_names: false,
         foreign_ns: BTreeMap::new(),
@@ -218,9 +221,6 @@ fn write(
     };
     w.assign_name_ids();
     w.assign_bound_ids();
-    for layer in &doc.layers {
-        w.count_colorized_images(layer);
-    }
     // Page Isolated Blending / Page Knockout Group: the page content is one isolated group.
     let page_group = doc.page_isolate || doc.page_knockout;
     if page_group {
@@ -233,6 +233,7 @@ fn write(
         w.depth -= 1;
         w.line("</g>");
     }
+    w.place_images();
 
     // Include Variable Data, once the body has written the bound objects' ids.
     let variables = w.variable_sets();
@@ -266,7 +267,15 @@ fn write(
     }
     // A positive pixel size that the chosen decimals round to 0 is written with enough digits to stay positive.
     let nonzero = |v: f64, s: String| if v > 0.0 && s == "0" { physical_num(v) } else { s };
-    let (ww, hh) = (nonzero(rect.width(), w.num(rect.width())), nonzero(rect.height(), w.num(rect.height())));
+    let size_unit = if opts.responsive || opts.units.is_some() { None } else { native_size_unit(doc) };
+    // A root sized in a physical unit keeps its significant digits ([`physical_num`]); the viewBox
+    // keeps as many, or a tiny side's ratio to the other differs between the two and readers
+    // scale the art out of shape.
+    let (ww, hh) = if size_unit.is_some() {
+        (physical_num(rect.width()), physical_num(rect.height()))
+    } else {
+        (nonzero(rect.width(), w.num(rect.width())), nonzero(rect.height(), w.num(rect.height())))
+    };
     let mut root = svg.root().attr("xmlns:xlink", "http://www.w3.org/1999/xlink");
     if let Some(prefix) = &class_prefix {
         root = root.attr(GENERATED_CLASSES, format_args!("{prefix}:{}", w.classes.len()));
@@ -284,7 +293,7 @@ fn write(
             let (width, height) =
                 (nonzero(rect.width(), unit.length(rect.width(), opts.decimals)), nonzero(rect.height(), unit.length(rect.height(), opts.decimals)));
             root = root.attr("width", &width).attr("height", &height);
-        } else if let Some((unit, suffix)) = native_size_unit(doc) {
+        } else if let Some((unit, suffix)) = size_unit {
             let w_val = physical_num(unit.from_pt(rect.width()));
             let h_val = physical_num(unit.from_pt(rect.height()));
             root = root.attr("width", format_args!("{w_val}{suffix}")).attr("height", format_args!("{h_val}{suffix}"));
@@ -362,10 +371,6 @@ fn write(
 /// component bits, since its midtones are tints in that model.
 type ColorizedKey = (String, u32, u32, Option<[u8; 3]>, bool, Option<[u32; 5]>);
 
-// Shared external images must carry the same saved source identity to the observer.
-type SharedImageLink = (String, Option<String>, BTreeMap<String, String>);
-type SharedImageKey = (String, u32, u32, Option<SharedImageLink>);
-
 pub(crate) const GENERATED_CLASSES: &str = "data-vc-generated-classes";
 const CLASS_PREFIX_SLOT: &str = "\0vc-css-class\0";
 
@@ -427,6 +432,11 @@ struct Writer<'a> {
     /// The filters that paint art black keeping its alpha (knockout masks), by the region
     /// attributes they were defined with.
     knockout_filters: HashMap<String, String>,
+    /// The masks written with the picture being written, which knockout shapes use again.
+    masks: MaskLog,
+    /// While a part a clipping path paints is written: the masks its parts share
+    /// ([`vectorcraft_doc::OpacityMask::shared_by`]). Empty while mask art is written.
+    shared_masks: SharedMasks,
     /// The document's symbol boxes, measured once for every mask and filter region.
     region_boxes: Option<vectorcraft_doc::SymbolBoxes<'a>>,
     /// How far each symbol's art paints past its box, by name, once measured for a region.
@@ -449,9 +459,9 @@ struct Writer<'a> {
     stroke_instance_xf: Affine,
     /// How the strokes of the current art follow its placement.
     stroke_space: StrokeSpace,
-    /// What each symbol's instances can share, by name, sampled Lab paint and applicable depth.
+    /// What each symbol's instances can share, by name, appearance and applicable depth.
     symbols: HashMap<SymbolKey, SymbolDef>,
-    /// Whether a sampled definition can write another symbol and is therefore depth-sensitive.
+    /// Whether a modified definition can write another symbol and is therefore depth-sensitive.
     symbol_has_placements: HashMap<String, bool>,
     /// The document's symbols, found by name ([`vectorcraft_doc::SymbolBoxes::symbol`]) in time
     /// independent of how many symbols the document holds.
@@ -467,13 +477,11 @@ struct Writer<'a> {
     inline_graphic: bool,
     /// The characters type uses from each face ([`ExportOptions::embed_fonts`]).
     fonts: Vec<FontUse>,
-    /// Image definitions shared by pixel key, dimensions, and the exported link, if any.
-    shared_images: HashMap<SharedImageKey, String>,
-    /// Counts and generated PNG hrefs for gray images, keyed by source, size and baked RGB, each
-    /// href with whether its coverage is black and white ([`vectorcraft_doc::bilevel_coverage`]).
-    colorized_counts: HashMap<ColorizedKey, usize>,
-    colorized_hrefs: HashMap<ColorizedKey, (String, bool)>,
-    shared_colorized: HashMap<ColorizedKey, String>,
+    /// The images written, which the ones drawn more than once share.
+    images: ImageLog,
+    /// The generated PNGs of gray images, keyed by source, size and baked RGB, each with whether
+    /// its coverage is black and white ([`vectorcraft_doc::bilevel_coverage`]).
+    colorized: HashMap<ColorizedKey, (ImageTag, bool)>,
     /// Layers being written inside one another (more than one: a sublayer).
     layer_nest: usize,
     /// An emitted attribute name requires an encoding wider than Latin-1.
