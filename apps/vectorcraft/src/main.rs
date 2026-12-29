@@ -78,6 +78,8 @@ mod windows_cores;
 mod windows_display_size;
 #[cfg(any(windows, test))]
 mod windows_explorer_icons;
+#[cfg(windows)]
+mod windows_ocr;
 mod windows_stylus;
 mod windows_symbol_chars;
 mod windows_wintab;

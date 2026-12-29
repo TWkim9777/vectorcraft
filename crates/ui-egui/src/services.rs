@@ -54,6 +54,34 @@ pub type RevealFn = Box<dyn FnMut(&str) -> Result<(), String>>;
 /// Opens a file in a fixed app; `Ok(false)` when that app isn't installed.
 pub type OpenInFn = Box<dyn FnMut(&str) -> Result<bool, String>>;
 
+/// 한국어판: 글자 인식에 넘기는 그림. 흰 바탕(255)에 검은 글자(0), 한 픽셀이 한 바이트.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InkPicture {
+    pub width: u32,
+    pub height: u32,
+    pub gray: Vec<u8>,
+}
+
+/// 한국어판: 글자 인식이 읽은 한 줄과 그 상자(픽셀: 왼쪽, 위, 오른쪽, 아래).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadLine {
+    pub text: String,
+    pub rect: [f32; 4],
+}
+
+/// 한국어판: 글자 인식을 못 한 까닭.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadTextError {
+    /// 한국어 글자 인식이 이 PC에 없다.
+    NoKorean,
+    /// 시스템이 돌려준 오류.
+    Failed(String),
+}
+
+/// 한국어판: 그림 속 글자를 읽는다. 받은 함수에 한 변의 최대 픽셀을 주면 그림을 그려 준다. 끝날 때까지 기다리므로 따로 만든
+/// 스레드에서 부른다.
+pub type ReadTextFn = Arc<dyn Fn(&dyn Fn(u32) -> Option<InkPicture>) -> Result<Vec<ReadLine>, ReadTextError> + Send + Sync>;
+
 /// Platform services injected by the host app (desktop or web). File dialogs, URLs and the screen
 /// color picker are the framework host's.
 #[derive(Default)]
@@ -79,6 +107,8 @@ pub struct Services {
     /// Told whether the active tool reads an airbrush pen's finger wheel (Windows: the host opens
     /// the tablet driver's Wintab context only while it does). Without it nothing is told.
     pub stylus_wheel: Option<Box<dyn FnMut(bool)>>,
+    /// 한국어판: 그림 속 글자 읽기(Windows의 기본 글자 인식). 없으면 사용자가 직접 입력한다.
+    pub read_text: Option<ReadTextFn>,
     pub read: Option<ReadFn>,
     pub open_reader: Option<OpenReaderFn>,
     /// Read at most a number of bytes from a file (desktop). A file with a size limit is read one

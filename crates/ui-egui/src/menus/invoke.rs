@@ -175,7 +175,7 @@ pub fn invoke(app: &mut VectorcraftApp, id: &str, p: Value) {
     if id == "type.retype" || (id == "retype.find" && new_search) {
         let r = if id == "type.retype" { crate::retype_runs::start(app, id, p, false) } else { crate::panels::retype::find_in_background(app, &p) };
         if let Err(e) = r {
-            app.status(e);
+            if id == "type.retype" { crate::retype_runs::refused(app, e) } else { app.status(e) }
         }
         return;
     }

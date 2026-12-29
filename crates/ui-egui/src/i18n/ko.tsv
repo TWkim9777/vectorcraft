@@ -511,7 +511,9 @@ digits	Malayalam	말라얄람어
 	Highlight Tracking	자간 강조 표시
 	Step Type	단계별 문자
 	Find Font…	글꼴 찾기…
-	Retype	리타입
+	Retype	비슷한 글꼴 찾기(리타입)
+	Retype to Editable Text	윤곽선을 글자로 되돌리기(같은 글꼴 필요)
+	Replace Outlines with Text	윤곽선 글자 바꾸기
 	Find Matching Fonts	일치하는 글꼴 찾기
 	Find more font matches	일치하는 글꼴 더 찾기
 	Type your text to preview	미리 볼 텍스트 입력

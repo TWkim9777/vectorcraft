@@ -74,6 +74,7 @@ pub(crate) mod objects_on_path;
 pub(crate) mod oncanvas;
 mod opacitymask;
 pub(crate) mod openfont;
+pub mod outline_text;
 mod overprint;
 pub mod package;
 #[cfg(not(target_arch = "wasm32"))]
@@ -413,6 +414,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(retype::specs());
         v.extend(retype::fonts::specs());
         v.extend(retype::similar::specs());
+        v.extend(outline_text::specs());
         v.extend(menucmds::specs());
         v.extend(live::specs());
         v.extend(colorcmds::specs());

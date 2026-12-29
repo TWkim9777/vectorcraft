@@ -47,5 +47,4 @@ impl KoStrings {
     pub const ERR_OPEN_FAILED: &'static str = "파일을 열 수 없습니다. PDF 호환 옵션으로 저장된 AI 파일인지 확인해 주세요.";
     pub const ERR_MARKUP_IO: &'static str = "표시 파일(.markup.json)을 읽거나 쓰는 중 오류가 발생했습니다.";
     pub const ERR_SAVE_FORMAT: &'static str = "저장할 수 있는 경로가 아닙니다 (.ai, .pdf, .vectorcraft 파일을 확인해 주세요).";
-    pub const EDIT_OUTLINED: &'static str = "윤곽선(아웃라인) 처리된 객체라 글자를 직접 고칠 수 없습니다.";
 }

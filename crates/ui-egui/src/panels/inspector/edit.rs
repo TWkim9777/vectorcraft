@@ -8,9 +8,9 @@ use egui::{FontId, RichText, TextStyle, Ui};
 use serde_json::json;
 use vectorcraft_doc::{Node, NodeId, NodeKind};
 use vectorcraft_inspector::edit::{Fingerprint, FoundMatch, chars_outside, edited_path_as, find_matches, uncovered_chars, verify_saved};
-use vectorcraft_inspector::i18n_ko::KoStrings;
 use vectorcraft_inspector::{ChangeLog, DocumentSnapshot, InspectableKind};
 
+use super::outline;
 use super::{high_contrast_colors, label_with_info, open_scratch, selected_node_ids, snapshot};
 use crate::VectorcraftApp;
 
@@ -40,7 +40,16 @@ pub struct State {
     pending: Option<Pending>,
     docs: HashMap<u64, DocEdits>,
     preferred_ext: SaveExtChoice,
-    message: Option<(bool, String)>,
+    pub(super) message: Option<(bool, String)>,
+    pub(super) outline: outline::State,
+}
+
+#[cfg(test)]
+impl State {
+    /// 모든 문서의 수정 목록에 남은 건수.
+    pub(super) fn edits(&self) -> usize {
+        self.docs.values().map(|d| d.log.records().len()).sum()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -126,19 +135,23 @@ fn selection_kinds<'a>(app: &VectorcraftApp, snap: &'a DocumentSnapshot) -> (Vec
 }
 
 fn selected_text_section(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot) {
-    let (fg, sub, red) = high_contrast_colors(ui);
+    let (fg, sub, _) = high_contrast_colors(ui);
+    let (live, other) = selection_kinds(app, snap);
+    // 윤곽선만 골랐으면 이 칸 대신 윤곽선 글자 바꾸기 칸을 보인다.
+    if live.is_empty() && other > 0 {
+        app.ui.inspector.edit.draft = None;
+        if let Some((node_id, text)) = outline::show(app, ui) {
+            note_outline_text(app, node_id, text);
+        }
+        return;
+    }
     label_with_info(
         ui,
         "선택한 글자 고치기",
         "바뀐 글자 구간만 교체하므로 원래 글꼴·크기·자간·색상은 그대로 유지됩니다.",
     );
-    let (live, other) = selection_kinds(app, snap);
     if live.is_empty() {
-        if other > 0 {
-            ui.label(RichText::new(KoStrings::EDIT_OUTLINED).color(red).strong());
-        } else {
-            ui.label(RichText::new("캔버스에서 고칠 글자를 하나 클릭하세요.").color(sub));
-        }
+        ui.label(RichText::new("캔버스에서 고칠 글자를 하나 클릭하세요.").color(sub));
         app.ui.inspector.edit.draft = None;
         return;
     }
@@ -170,6 +183,16 @@ fn selected_text_section(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentS
             app.ui.inspector.edit.draft = Some((node_id, content.clone()));
         }
     });
+}
+
+/// 윤곽선을 글자로 바꾼 것을 수정 목록에 남긴다(줄이 여럿이어도 한 건: 실행 취소도 한 번이다).
+fn note_outline_text(app: &mut VectorcraftApp, node_id: u64, text: String) {
+    let Some(uid) = app.session.active().map(|s| s.uid) else { return };
+    let docs = app.ui.inspector.edit.docs.entry(uid).or_default();
+    docs.log.push_replace(now_utc_label(), node_id, "(윤곽선)".into(), text);
+    docs.save_confirmed = false;
+    docs.saved = None;
+    app.ui.inspector.edit.message = Some((false, "글자로 바꿨습니다. 원래 윤곽선은 숨겨 두었습니다(.ai로 저장하면 파일에 남습니다).".into()));
 }
 
 fn plan_whole(app: &VectorcraftApp, node_id: u64, before: &str, after: &str) -> Planned {
@@ -385,7 +408,9 @@ fn log_table_section(app: &mut VectorcraftApp, ui: &mut Ui, uid: u64) {
         ui.label(RichText::new("아직 고친 글자가 없습니다.").color(sub));
         return;
     }
-    egui::Grid::new("edit_history_table").striped(true).num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
+    // 긴 글은 칸 안에서 줄을 바꾼다: 패널보다 넓어져 글자가 잘리지 않게.
+    let column = ((ui.available_width() - 70.0) * 0.5).max(60.0);
+    egui::Grid::new("edit_history_table").striped(true).num_columns(4).max_col_width(column).spacing([10.0, 6.0]).show(ui, |ui| {
         ui.label(RichText::new("#").color(fg).strong());
         ui.label(RichText::new("고치기 전").color(fg).strong());
         ui.label(RichText::new("→").color(sub).strong());
@@ -395,14 +420,14 @@ fn log_table_section(app: &mut VectorcraftApp, ui: &mut Ui, uid: u64) {
             let warned = docs.warns.iter().any(|(n, _)| *n == i + 1);
             let vectorcraft_inspector::EditCommand::ReplaceText { before_text, after_text, .. } = &rec.command;
             ui.label(RichText::new(format!("{}", i + 1)).color(fg));
-            ui.label(RichText::new(before_text.replace('\n', " / ")).color(fg));
+            ui.add(egui::Label::new(RichText::new(before_text.replace('\n', " / ")).color(fg)).wrap());
             ui.label(RichText::new("→").color(sub));
             let after_str = if warned {
                 format!("{} ⚠", after_text.replace('\n', " / "))
             } else {
                 after_text.replace('\n', " / ")
             };
-            ui.label(RichText::new(after_str).color(if warned { red } else { fg }).strong());
+            ui.add(egui::Label::new(RichText::new(after_str).color(if warned { red } else { fg }).strong()).wrap());
             ui.end_row();
         }
     });

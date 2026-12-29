@@ -255,6 +255,18 @@ fn show_picker(
     out
 }
 
+/// 한국어판: 글꼴 하나를 고르기만 하는 칸(고른 글자에 바로 적용하지 않는다) → 고른 글꼴과, 굵기 줄에서 골랐으면 그 굵기.
+pub(crate) fn pick_family(
+    app: &mut VectorcraftApp,
+    ui: &mut Ui,
+    label: &str,
+    family: &str,
+    sample: Option<&str>,
+) -> Option<(String, Option<String>)> {
+    let out = show_picker(app, ui, label.to_owned(), family, sample);
+    out.picked.map(|family| (family, out.picked_style))
+}
+
 /// Sample text choices for the standalone family dropdown, with the selected text first when available.
 fn sample_texts(selected: Option<&str>) -> Vec<SampleText<'_>> {
     selected

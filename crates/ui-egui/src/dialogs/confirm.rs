@@ -173,6 +173,25 @@ pub(crate) fn ask_then(app: &mut VectorcraftApp, message: &str, detail: &str, th
     ask_with(app, None, message, detail, String::new(), Value::Null, Some(then));
 }
 
+/// 한국어판: `message`를 알리고(`detail`은 덧붙이는 줄) `button`을 누르면 `then`을 한다. 이미 다른 창이 떠 있으면 차례를 기다린다.
+pub(crate) fn offer(app: &mut VectorcraftApp, message: &str, detail: &str, button: &str, then: Then) {
+    let Some(dialogs) = app.dialogs() else { return };
+    let asked = Asked {
+        command: String::new(),
+        params: Value::Null,
+        then: Some(then),
+        document: None,
+        scope: ScopeHandle::capture(),
+        automated: app.automation_asked(),
+    };
+    let prompt = StandardPrompt::custom(message.to_string())
+        .paragraph(detail.to_string())
+        .button(PromptChoice::Proceed, button.to_string())
+        .button(PromptChoice::Cancel, tl!("Close"))
+        .tag(asked);
+    dialogs.with(|host| open_or_wait(host, Question(prompt)));
+}
+
 fn ask_for(app: &mut VectorcraftApp, document: Option<DocumentOwner>, message: &str, detail: &str, command: &str, params: Value) {
     ask_with(app, document, message, detail, command.to_string(), params, None);
 }

@@ -188,9 +188,31 @@ fn finish(app: &mut VectorcraftApp, r: Running, done: Option<Result<RetypeFound,
     // A command that failed before it took the faces found leaves them for no later command.
     RetypeFound::drop_handed(&mut app.session);
     if let Err(e) = result {
-        app.status(e);
+        if r.from_panel { app.status(e) } else { refused(app, e) }
     }
 }
+
+/// 한국어판: `type.retype`이 `error`로 끝났다. 맞는 글꼴이 없어서면 상태 표시줄만으로는 놓치기 쉬우므로 창을 띄워 알리고, 글꼴이
+/// 없어도 되는 '윤곽선 글자 바꾸기'로 가는 버튼을 보여 준다.
+pub(crate) fn refused(app: &mut VectorcraftApp, error: String) {
+    let no_font = error.contains(NO_FONT);
+    app.status(error);
+    if no_font {
+        crate::dialogs::confirm::offer(
+            app,
+            "이 윤곽선과 똑같은 글꼴이 이 PC에 없습니다",
+            "아무것도 바뀌지 않았습니다. '윤곽선 글자 바꾸기'에서는 다른 글꼴을 골라 같은 자리·크기·색으로 바꿀 수 있습니다.",
+            "윤곽선 글자 바꾸기로 가기",
+            Box::new(|app| {
+                crate::panels::inspector::open_outline_text(app);
+                Ok(Value::Null)
+            }),
+        );
+    }
+}
+
+/// `type.retype`이 맞는 글꼴을 못 찾았을 때 오류에 들어가는 말.
+const NO_FONT: &str = "no selected shape matches a glyph of an available font";
 
 /// The progress window's Cancel (also Esc): tracing stops at its next stage, or font search
 /// before its next file, and changes

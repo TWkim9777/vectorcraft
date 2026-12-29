@@ -928,6 +928,9 @@ pub(crate) fn services(window: Parent) -> Services {
         // only while the active tool uses the wheel.
         #[cfg(all(windows, not(target_vendor = "win7")))]
         stylus_wheel: Some(Box::new(super::windows_wintab::set_wheel_used)),
+        // 한국어판: 라벨 검수의 윤곽선 글자 바꾸기가 쓰는 윈도우 글자 인식.
+        #[cfg(windows)]
+        read_text: Some(std::sync::Arc::new(super::windows_ocr::read_text)),
         ..Default::default()
     }
 }

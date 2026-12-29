@@ -19,6 +19,7 @@ use vectorcraft_render::encode::{RasterExportOptions, RasterFormat};
 use crate::VectorcraftApp;
 
 mod edit;
+mod outline;
 
 pub const ID: &str = "inspector";
 
@@ -399,6 +400,16 @@ fn focus_on_canvas(app: &mut VectorcraftApp, node_id: Option<u64>, bounds_pt: Op
         v.fit_zoom = None;
         v.fitted = true;
         v.moved = Some(crate::state::ViewMove::Jump);
+    }
+}
+
+/// 라벨 검수 패널의 글자 고치기 탭을 연다: 고른 윤곽선이 있으면 '윤곽선 글자 바꾸기' 칸이 보인다.
+pub(crate) fn open_outline_text(app: &mut VectorcraftApp) {
+    app.ui.inspector.tab = Tab::Edit;
+    if !crate::panel_docking::visible(app, ID)
+        && let Err(e) = app.run("inspector.toggle", json!({}))
+    {
+        app.status(e);
     }
 }
 

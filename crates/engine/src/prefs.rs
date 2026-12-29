@@ -56,6 +56,9 @@ pub struct Prefs {
     pub keyboard_increment: f64,
     /// 라벨 검수 패널: 이 크기(pt)보다 작은 글자를 빨갛게 표시한다.
     pub inspector_min_pt: f64,
+    /// 라벨 검수 › 윤곽선 글자 바꾸기에서 마지막에 쓴 글꼴과 굵기(비어 있으면 아직 없음).
+    pub inspector_outline_font: String,
+    pub inspector_outline_style: String,
     pub constrain_angle: f64,
     pub corner_radius: f64,
     pub disable_auto_add_delete: bool,
@@ -957,6 +960,8 @@ impl Default for Prefs {
         Self {
             keyboard_increment: 1.0,
             inspector_min_pt: 6.0,
+            inspector_outline_font: String::new(),
+            inspector_outline_style: String::new(),
             constrain_angle: 0.0,
             corner_radius: 12.0,
             disable_auto_add_delete: false,

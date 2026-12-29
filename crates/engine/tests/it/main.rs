@@ -39,6 +39,7 @@ mod live_corner_targets;
 mod lossy_overwrite;
 mod model_based;
 mod param_keys;
+mod outline_text;
 mod paste_many;
 mod pasted_clipping_path;
 mod path_fill_hits;
