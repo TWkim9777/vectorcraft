@@ -985,7 +985,7 @@ fn objects_moved_by_one_distance_are_a_rigid_move() {
 /// A move is not rigid when what moved draws differently elsewhere or with the art below it (a
 /// drop shadow, Multiply), when it is in a group that does not draw its members as they are (at
 /// half opacity, or clipped), when objects moved by different distances, when anything else
-/// changed, and in a CMYK document.
+/// changed, and when what moved in a CMYK document is translucent (its inks mix with those below).
 #[test]
 fn a_move_that_draws_differently_elsewhere_is_not_rigid() {
     let (old, [loose, member, clipped, shadowed, other]) = document();
@@ -997,6 +997,7 @@ fn a_move_that_draws_differently_elsewhere_is_not_rigid() {
     *recolored.node_mut(other).unwrap().appearance = Appearance::basic(Paint::solid(Color::BLACK), Paint::None, 1.0);
     let mut cmyk = old.clone();
     cmyk.color_mode = vectorcraft_doc::ColorMode::Cmyk;
+    cmyk.node_mut(loose).unwrap().opacity = 0.5;
     let mut isolated = old.clone();
     let group = isolated.parent_of(member).unwrap();
     let g = isolated.node_mut(group).unwrap();
@@ -1009,7 +1010,7 @@ fn a_move_that_draws_differently_elsewhere_is_not_rigid() {
         ("clipped art", old.clone(), moved_by(&old, &[clipped], (7.0, 3.0))),
         ("two distances", old.clone(), apart),
         ("another change", old.clone(), recolored),
-        ("CMYK", cmyk.clone(), moved_by(&cmyk, &[loose], (7.0, 3.0))),
+        ("translucent art in CMYK", cmyk.clone(), moved_by(&cmyk, &[loose], (7.0, 3.0))),
     ];
     let rigid: Vec<&str> = cases.iter().filter(|(_, a, b)| moved_rigidly(a, b).is_some()).map(|(name, ..)| *name).collect();
     assert!(rigid.is_empty(), "taken as rigid moves: {rigid:?}");
@@ -1028,7 +1029,7 @@ fn a_rigid_move_drawn_over_the_document_without_it_is_the_document() {
     for (ids, after) in [(vec![other], 0), (vec![loose], 5)] {
         let new = moved_by(&old, &ids, (0.0, -3.0));
         let moved = moved_rigidly(&old, &new).expect("a rigid move");
-        let DrawnAround { art, above, stacked } = Renderer::new().drawn_around(&new, &moved, &opts, 1.0 / 1.37);
+        let DrawnAround { art, above, stacked, .. } = Renderer::new().drawn_around(&new, &moved, &opts, 1.0 / 1.37);
         assert!(!stacked, "{ids:?} is opaque");
         let art = art.expect("the objects that moved draw");
         let bounds = new.node(ids[0]).and_then(Node::geometric_bounds).expect("bounds");
@@ -1054,6 +1055,63 @@ fn a_rigid_move_drawn_over_the_document_without_it_is_the_document() {
         }
         assert!(off[0] == 0 && off[1] <= 2, "{ids:?}: drawn over the rest, the objects differ from the whole by {off:?} levels");
     }
+}
+
+/// 한국어판: CMYK 문서에서도 불투명한 물체를 옮긴 것은 끌기 레이어로 그린다. 따로 그려 얹은 그림은 통째로 그린 것과
+/// 물체 안쪽·바깥쪽에서 똑같고, 가장자리 픽셀만 섞는 색 공간이 달라 조금 다를 수 있다.
+#[test]
+fn an_opaque_move_in_a_cmyk_document_is_drawn_over_the_rest() {
+    let mut old = Document::new_with_mode(110.0, 80.0, vectorcraft_doc::ColorMode::Cmyk);
+    let layer = old.layers[0].id;
+    let mut add = |r: Rect, c: Color| {
+        let n = rect(&mut old, r, c);
+        old.insert(Some(layer), usize::MAX, n).unwrap()
+    };
+    add(Rect::new(0.0, 0.0, 110.0, 80.0), Color::cmyk(1.0, 0.6, 0.0, 0.1));
+    add(Rect::new(10.0, 10.0, 50.0, 60.0), Color::cmyk(0.0, 0.9, 0.8, 0.0));
+    let moving = add(Rect::new(20.0, 20.0, 40.0, 40.0), Color::cmyk(0.0, 0.1, 0.9, 0.0));
+    let new = moved_by(&old, &[moving], (13.0, 5.0));
+    let opts = RenderOptions::default();
+    let moved = moved_rigidly(&old, &new).expect("an opaque move is rigid in CMYK too");
+    let back = Renderer::new().render(&moved.without(&new), W, H, view(), &opts);
+    let alone = RenderOptions { hidden: moved.others(&new), ..opts.clone() };
+    let layer = Renderer::new().render(&new, W, H, view(), &alone);
+    let whole = Renderer::new().render(&new, W, H, view(), &opts);
+    let (mut seen, mut edges) = (0, 0);
+    for ((s, d), w) in layer.pixels.as_chunks::<4>().0.iter().zip(back.pixels.as_chunks::<4>().0).zip(whole.pixels.as_chunks::<4>().0) {
+        match s[3] {
+            0 => assert_eq!(d, w, "outside the object"),
+            255 => {
+                assert_eq!(s, w, "inside the object");
+                seen += 1;
+            }
+            _ => edges += 1,
+        }
+    }
+    assert!(seen > 100 && edges < seen, "{seen} pixels inside, {edges} on the edge");
+}
+
+/// 한국어판: 움직이는 물체 위의 물체 가운데 단색·표준 모드인 것만 따로 그려 얹을 수 있다고 하고, 움직이는 물체들 사이에
+/// 낀 것은 그렇지 않다고 한다. 맨 위 그림과 그 바탕에 숨길 물체는 서로 겹치지 않게 나뉜다.
+#[test]
+fn art_over_a_move_is_told_apart_by_what_can_be_drawn_on_its_own() {
+    let mut old = Document::new(110.0, 80.0);
+    let layer = old.layers[0].id;
+    let mut add = |x: f64, multiply: bool| {
+        let mut n = rect(&mut old, Rect::new(x, 10.0, x + 8.0, 30.0), Color::BLACK);
+        if multiply {
+            n.blend = vectorcraft_color::BlendMode::Multiply;
+        }
+        old.insert(Some(layer), usize::MAX, n).unwrap()
+    };
+    let (first, between, second, plain, multiply) = (add(0.0, false), add(20.0, false), add(40.0, false), add(60.0, false), add(80.0, true));
+    let new = moved_by(&old, &[first, second], (0.0, 5.0));
+    let moved = moved_rigidly(&old, &new).expect("a rigid move");
+    let around = Renderer::new().drawn_around(&new, &moved, &RenderOptions::default(), 1.0);
+    assert_eq!(around.plain, [false, true, false], "between the two that move, plain above them, Multiply above them");
+    assert_eq!(around.above.len(), around.plain.len());
+    assert_eq!(moved.up_to_last(&new), [first, between, second].into(), "hidden to draw what is over the move");
+    assert_eq!(moved.and_past_last(&new), [first, second, plain, multiply].into(), "hidden to draw what is under it");
 }
 
 /// A stretched hairline fits in the drag bounds of type drawn directly or in a symbol instance.

@@ -200,6 +200,39 @@ impl Moved {
         others
     }
 
+    /// 한국어판: `doc`에서 움직인 물체 가운데 맨 위 것보다 나중에 그리는 물체만 남길 때 숨길 물체들. 끄는 그림이 다른 물체
+    /// 밑으로 지나갈 때 그 위에 다시 얹을 그림을 이것으로 그린다.
+    pub fn up_to_last(&self, doc: &Document) -> HashSet<NodeId> {
+        self.split_at_last(doc).0
+    }
+
+    /// 한국어판: 움직인 물체와, 그 가운데 맨 위 것보다 나중에 그리는 물체들: [`Self::up_to_last`]이 남기는 것과 움직인 것.
+    pub fn and_past_last(&self, doc: &Document) -> HashSet<NodeId> {
+        self.split_at_last(doc).1
+    }
+
+    fn split_at_last(&self, doc: &Document) -> (HashSet<NodeId>, HashSet<NodeId>) {
+        fn walk(moved: &Moved, ids: &HashSet<NodeId>, nodes: &[Arc<Node>], below: &mut bool, out: &mut (HashSet<NodeId>, HashSet<NodeId>)) {
+            for n in nodes.iter().rev() {
+                if ids.contains(&n.id) {
+                    *below = true;
+                    out.0.insert(n.id);
+                    out.1.insert(n.id);
+                } else if let Some(m) = members(n).filter(|_| moved.within.contains(&n.id)) {
+                    walk(moved, ids, m, below, out);
+                } else if *below {
+                    out.0.insert(n.id);
+                } else {
+                    out.1.insert(n.id);
+                }
+            }
+        }
+        let ids = self.ids.iter().copied().collect();
+        let mut out = (HashSet::new(), HashSet::new());
+        walk(self, &ids, &doc.layers, &mut false, &mut out);
+        out
+    }
+
     /// `doc` without the objects that moved: each of them hidden where [`moved_rigidly`] found it.
     /// The objects that did not move stay as they are in `doc`, so a renderer that drew them keeps
     /// what it made for them.
@@ -230,19 +263,17 @@ fn hide_moved(nodes: &mut [Arc<Node>], moved: &HashSet<NodeId>, within: &HashSet
 /// that each moved as a whole, all by the same distance, and draw the same wherever they are (a
 /// path, compound path or group painted with solid colors in Normal mode, without effects:
 /// [`draws_alone`]), held in groups and layers that draw their members each on their own and as
-/// they are ([`passes_through`]). None when anything else changed, outside an RGB document, while a
-/// pattern, an opacity mask or a symbol is edited, and when the page is a knockout group.
+/// they are ([`passes_through`]). None when anything else changed, while a pattern,
+/// an opacity mask or a symbol is edited, and when the page is a knockout group. 한국어판: in a CMYK
+/// document only objects without translucency count ([`draws_opaque`]).
 pub fn moved_rigidly(old: &Document, new: &Document) -> Option<Moved> {
-    if new.color_mode != ColorMode::Rgb
-        || new.pattern_edit.is_some()
-        || new.mask_edit.is_some()
-        || new.symbol_edit.is_some()
-        || new.page_knockout
-        || !old.same_outside_layers(new)
-    {
+    if new.pattern_edit.is_some() || new.mask_edit.is_some() || new.symbol_edit.is_some() || new.page_knockout || !old.same_outside_layers(new) {
         return None;
     }
-    let mut rigid = Rigid { ids: Vec::new(), within: HashSet::new(), by: Distance::default() };
+    // 한국어판: CMYK 문서는 잉크판 두 장으로 겹쳐 그린 뒤 화면색으로 바꾼다. 불투명한 물체는 화면색으로 얹어도 같은
+    // 색이 나오지만, 비치는 물체는 잉크끼리 섞여야 하므로 그런 물체가 움직이면 통째로 그린다.
+    let opaque_only = new.color_mode != ColorMode::Rgb;
+    let mut rigid = Rigid { ids: Vec::new(), within: HashSet::new(), by: Distance::default(), opaque_only };
     rigid.children(&old.layers, &new.layers)?;
     Some(Moved { ids: rigid.ids, by: rigid.by.0.unwrap_or(Vec2::ZERO), within: rigid.within })
 }
@@ -256,6 +287,8 @@ pub struct DrawnAround {
     /// The box of each object that did not move, drawn after the first object that did.
     /// A box too large for drag layers calls for a whole frame.
     pub above: Vec<Rect>,
+    /// 한국어판: `above` 가운데 따로 그려 위에 얹어도 같은 그림이 되는 것([`layers_alone`])인지, `above`와 같은 차례로.
+    pub plain: Vec<bool>,
     /// More than two translucent paints of what moved draw over each other somewhere, by their
     /// boxes, or there are more than 256 of them. Drawn on their own first and then over the rest,
     /// they are rounded to whole levels in another order than in the document drawn whole, and with
@@ -300,11 +333,13 @@ impl crate::Renderer {
             symbol_reach: SymbolReach { px, nodes_left, ..Default::default() },
             art: None,
             above: Vec::new(),
+            plain: Vec::new(),
+            opaque_only: doc.color_mode != ColorMode::Rgb,
             translucent: Translucent::default(),
             seen: false,
         };
-        self.drawn_around_in(&symbols, doc, opts, &doc.layers, &mut around);
-        DrawnAround { art: around.art, above: around.above, stacked: around.translucent.stacked }
+        self.drawn_around_in(&symbols, doc, opts, &doc.layers, Plain::Each, &mut around);
+        DrawnAround { art: around.art, above: around.above, plain: around.plain, stacked: around.translucent.stacked }
     }
 
     /// The box of `n`, grown by its widened strokes, including those in inline graphics.
@@ -379,27 +414,44 @@ impl crate::Renderer {
     }
 
     /// [`Self::drawn_around`] of `nodes`, objects of `doc`, into `around`.
-    fn drawn_around_in(&mut self, symbols: &SymbolBoxes, doc: &Document, opts: &crate::RenderOptions, nodes: &[Arc<Node>], around: &mut Around) {
+    fn drawn_around_in(
+        &mut self,
+        symbols: &SymbolBoxes,
+        doc: &Document,
+        opts: &crate::RenderOptions,
+        nodes: &[Arc<Node>],
+        plain: Plain,
+        around: &mut Around,
+    ) {
         for n in nodes {
             if crate::node_checks::left_out(opts, doc, n) {
                 continue;
             }
+            let plain = match plain {
+                Plain::Each if around.seen && layers_alone(n, around.opaque_only) => Plain::All,
+                Plain::Each if !passes_through(n) => Plain::Never,
+                p => p,
+            };
             // A layer is measured in the mode its Layer Options draw it in.
             let _mode = enter_layer(n);
             if around.moved.contains(&n.id) {
                 around.seen = true;
+                // 움직이는 물체들 사이에 낀 물체는 맨 위에 얹을 수 없다.
+                around.plain.fill(false);
                 around.art = craft_geom::union_opt(around.art, self.drawn_box(symbols, n, around));
                 self.translucent_in(symbols, n, false, around);
             } else if let Some(m) = members(n).filter(|_| around.within.contains(&n.id) || around.seen && n.extras().trace.is_none()) {
-                self.drawn_around_in(symbols, doc, opts, m, around);
+                self.drawn_around_in(symbols, doc, opts, m, plain, around);
             } else if around.seen
                 && let Some(bands) = self.stroke_bands(symbols, n, around)
             {
                 // 한국어판: 칠 없는 선(안내선 상자 등)은 상자 전체가 아니라 선이 지나는 띠만 위에 있는 것으로 센다.
+                around.plain.extend(bands.iter().map(|_| plain == Plain::All));
                 around.above.extend(bands);
             } else if around.seen
                 && let Some(b) = self.drawn_box(symbols, n, around)
             {
+                around.plain.push(plain == Plain::All);
                 around.above.push(b);
             }
         }
@@ -936,6 +988,8 @@ struct Rigid {
     ids: Vec<NodeId>,
     within: HashSet<NodeId>,
     by: Distance,
+    /// 한국어판: 비치는 데가 없는 물체만 받는다 ([`draws_opaque`]).
+    opaque_only: bool,
 }
 
 impl Rigid {
@@ -957,7 +1011,7 @@ impl Rigid {
             if moved_whole(a, b, &mut by) {
                 // An object that moved by less than SAME_MOVE draws where it was.
                 if let Some(d) = by.0.filter(|d| d.hypot() > SAME_MOVE) {
-                    if !self.by.take(d) {
+                    if self.opaque_only && !draws_opaque(b) || !self.by.take(d) {
                         return None;
                     }
                     self.ids.push(b.id);
@@ -1058,6 +1112,35 @@ fn draws_alone(n: &Node) -> bool {
         && plain_extras(n.extras())
 }
 
+/// 한국어판: 움직이는 물체 위에 있는 물체를 훑을 때, 그 물체를 따로 그려 얹을 수 있는가.
+#[derive(Clone, Copy, PartialEq)]
+enum Plain {
+    /// 하나씩 [`layers_alone`]으로 본다.
+    Each,
+    /// 이 안의 모든 것이 된다.
+    All,
+    /// 이 안의 것은 안 된다.
+    Never,
+}
+
+/// 한국어판: `n`을 투명한 바탕에 따로 그려 얹어도 문서에 그린 것과 같은가: 패스·복합 패스·그룹이고, 그 안의 모든 것이
+/// 단색에 표준 모드이며 효과가 없고([`draws_alone`]), 안내선이 아니다. `opaque`면 비치는 데도 없어야 한다.
+fn layers_alone(n: &Node, opaque: bool) -> bool {
+    let kind = match &n.kind {
+        NodeKind::Path { guide, .. } => !*guide,
+        NodeKind::Compound { .. } | NodeKind::Group { .. } => true,
+        _ => false,
+    };
+    kind && draws_alone(n) && (!opaque || draws_opaque(n)) && n.children().is_none_or(|c| c.iter().all(|c| layers_alone(c, opaque)))
+}
+
+/// 한국어판: `n`과 그 안의 모든 물체가 불투명하게 그려지는가: 물체와 칠·선의 불투명도가 모두 100%.
+fn draws_opaque(n: &Node) -> bool {
+    n.opacity >= 1.0
+        && n.appearance.items.iter().all(|i| i.opacity() >= 1.0 || !i.visible() || i.paint().is_none())
+        && n.children().is_none_or(|c| c.iter().all(|c| draws_opaque(c)))
+}
+
 /// Does the group or layer `n` draw its members as if it were not there: each on its own
 /// ([`members`]), over what is below them, fully opaque in Normal mode, not isolated and not as a
 /// knockout group, without fills, strokes or effects of its own and without extras that draw from
@@ -1108,6 +1191,8 @@ struct Around<'a> {
     symbol_reach: SymbolReach,
     art: Option<Rect>,
     above: Vec<Rect>,
+    plain: Vec<bool>,
+    opaque_only: bool,
     translucent: Translucent,
     seen: bool,
 }

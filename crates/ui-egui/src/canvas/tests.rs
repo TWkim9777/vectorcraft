@@ -9842,8 +9842,8 @@ fn a_drag_layer_and_its_frame_together_stay_within_the_bytes_kept() {
 /// draws that rectangle over that frame where it has moved to, without rendering: within two levels
 /// of a fresh render where the rectangle draws, which is at half opacity and has edges between device
 /// pixels, and the same as a fresh render elsewhere.
-/// A frame where it shows under the rectangle of the layer above renders whole, and the frames
-/// after it draw from the layers again. The frame after the drag renders whole, as a fresh
+/// 한국어판: the first frame where it shows under the rectangle of the layer above renders the art over
+/// and under it once more, and the frames after it draw from the layers again. The frame after the drag renders whole, as a fresh
 /// renderer draws it. An infinite canvas, whose whole frames also fill tiles, does the same.
 #[test]
 fn a_drag_that_only_moves_flat_art_renders_the_canvas_once() {
@@ -9872,14 +9872,13 @@ fn a_drag_renders_once_on(canvas: vectorcraft_doc::CanvasKind) {
     let shape: Vec<(usize, usize, bool)> = steps.iter().map(|&(w, l, reused, _)| (w, l, reused)).collect();
     assert_eq!(
         shape,
-        [(1, 1, true), (0, 0, true), (1, 0, false), (0, 0, true), (0, 0, true)],
-        "the first frame renders the layers, a frame under the green rectangle renders whole, the others render nothing, on the {} canvas",
+        [(1, 1, true), (0, 0, true), (0, 2, true), (0, 0, true), (0, 0, true)],
+        "the first frame renders the layers, the first frame under the green rectangle renders the art over and under the drag, the others render nothing, on the {} canvas",
         canvas.key()
     );
     for (k, step) in steps.iter().enumerate() {
         assert_matches_a_fresh_render(step.3, &format!("frame {} on the {} canvas", k + 1, canvas.key()));
     }
-    assert_eq!(steps[2].3, [0, 0], "the frame that renders whole");
     let end = pan_job(&moved_in(&doc, &[blue], (8.0, 12.0)), &CacheKey { revision: key.revision + 6, ..key.clone() }, pan);
     assert_eq!(drag_step(&mut r, &mut kept, &end, &[blue]), (1, 0, false, [0, 0]), "the frame after the drag renders whole");
 }
@@ -10065,7 +10064,7 @@ fn a_drag_of_blending_art() {
     }
 }
 
-/// A drag that starts under an object that does not move measures the art once and renders each
+/// A drag that starts under an object that does not move and can't be drawn on its own (Multiply) measures the art once and renders each
 /// frame whole until the art is clear of that object. The frame that shows it clear measures it
 /// again and renders the layers, and the next one draws from them.
 #[test]
@@ -10075,7 +10074,9 @@ fn a_drag_that_starts_under_other_art_is_measured_once_until_it_is_clear() {
 
 fn a_drag_from_under() {
     let (_, key) = pan_doc();
-    let (doc, [_, blue, _]) = drag_doc();
+    let (mut doc, [_, blue, green]) = drag_doc();
+    // 한국어판: 곱하기로 섞이는 물체는 따로 그려 얹을 수 없다.
+    doc.node_mut(green).unwrap().blend = vectorcraft_color::BlendMode::Multiply;
     let pan = (0.5, 0.25);
     let mut r = vectorcraft_render::Renderer::new();
     let mut kept = None;
@@ -11916,7 +11917,11 @@ fn a_drag_inside_a_guide_box_draws_in_layers() {
 fn with_guide_box(doc: &mut vectorcraft_doc::Document, r: craft_geom::Rect) {
     use vectorcraft_color::{Color, Paint};
     let top = doc.add_layer(Some("Guides"));
-    let mut n = Node::path(doc.alloc_id(), craft_geom::shapes::rectangle(r), vectorcraft_doc::Appearance::basic(Paint::None, Paint::solid(Color::rgb(0.3, 1.0, 1.0)), 1.0));
+    let mut n = Node::path(
+        doc.alloc_id(),
+        craft_geom::shapes::rectangle(r),
+        vectorcraft_doc::Appearance::basic(Paint::None, Paint::solid(Color::rgb(0.3, 1.0, 1.0)), 1.0),
+    );
     if let NodeKind::Path { guide, .. } = &mut n.kind {
         *guide = true;
     }
@@ -11959,12 +11964,20 @@ fn drag_of_dots_bench() {
         let build = |case: u8| {
             let mut d = vectorcraft_doc::Document::new(800.0, 450.0);
             let bottom = d.layers[0].id;
-            let bg = Node::path(d.alloc_id(), craft_geom::shapes::rectangle(craft_geom::Rect::new(0.0, 0.0, 800.0, 450.0)), vectorcraft_doc::Appearance::basic(Paint::solid(Color::rgb(0.0, 0.4, 0.7)), Paint::None, 0.0));
+            let bg = Node::path(
+                d.alloc_id(),
+                craft_geom::shapes::rectangle(craft_geom::Rect::new(0.0, 0.0, 800.0, 450.0)),
+                vectorcraft_doc::Appearance::basic(Paint::solid(Color::rgb(0.0, 0.4, 0.7)), Paint::None, 0.0),
+            );
             d.insert(Some(bottom), usize::MAX, bg).unwrap();
             let mut dots = vec![];
             for i in 0..4000 {
                 let (x, y) = (100.0 + f64::from(i % 80) * 3.0, 80.0 + f64::from(i / 80) * 5.0);
-                let c = Node::path(d.alloc_id(), craft_geom::shapes::ellipse(craft_geom::Rect::new(x, y, x + 2.2, y + 2.2)), vectorcraft_doc::Appearance::basic(Paint::solid(Color::rgb(0.9, 0.1, 0.1)), Paint::None, 0.0));
+                let c = Node::path(
+                    d.alloc_id(),
+                    craft_geom::shapes::ellipse(craft_geom::Rect::new(x, y, x + 2.2, y + 2.2)),
+                    vectorcraft_doc::Appearance::basic(Paint::solid(Color::rgb(0.9, 0.1, 0.1)), Paint::None, 0.0),
+                );
                 dots.push(std::sync::Arc::new(c));
             }
             let g = Node::group(d.alloc_id(), dots);
@@ -11974,7 +11987,11 @@ fn drag_of_dots_bench() {
             }
             if case == 2 {
                 let top = d.add_layer(Some("Above"));
-                let sq = Node::path(d.alloc_id(), craft_geom::shapes::rectangle(craft_geom::Rect::new(150.0, 150.0, 160.0, 160.0)), vectorcraft_doc::Appearance::basic(Paint::solid(Color::rgb(0.0, 0.0, 0.0)), Paint::None, 0.0));
+                let sq = Node::path(
+                    d.alloc_id(),
+                    craft_geom::shapes::rectangle(craft_geom::Rect::new(150.0, 150.0, 160.0, 160.0)),
+                    vectorcraft_doc::Appearance::basic(Paint::solid(Color::rgb(0.0, 0.0, 0.0)), Paint::None, 0.0),
+                );
                 d.insert(Some(top), usize::MAX, sq).unwrap();
             }
             (d, gid)
@@ -12001,6 +12018,37 @@ fn drag_of_dots_bench() {
             }
             let rest: f64 = times[1..].iter().sum::<f64>() / (times.len() - 1) as f64;
             println!("case={case}: first drag frame {:.1} ms, later frames avg {:.1} ms", times[0], rest);
+        }
+    });
+}
+
+/// 한국어판: CMYK 문서(인쇄용 라벨)에서도 불투명한 물체를 끌면 레이어로 그린다. 다른 물체 밑으로 지나가는 프레임도 처음
+/// 한 번만 위아래 그림을 그리고, 그 뒤로는 아무것도 다시 그리지 않는다. 비치는 물체를 끌면 예전처럼 통째로 그린다.
+#[test]
+fn a_drag_in_a_cmyk_document_draws_in_layers() {
+    keeping_fonts_and_color_settings(|| {
+        use vectorcraft_color::Color;
+        let (_, key) = pan_doc();
+        let (mut doc, [red, blue, _]) = drag_doc();
+        doc.color_mode = vectorcraft_doc::ColorMode::Cmyk;
+        for (id, c) in [(red, Color::cmyk(0.0, 0.9, 0.8, 0.0)), (blue, Color::cmyk(1.0, 0.6, 0.0, 0.1))] {
+            *doc.node_mut(id).unwrap().appearance =
+                vectorcraft_doc::Appearance::basic(vectorcraft_color::Paint::solid(c), vectorcraft_color::Paint::None, 1.0);
+        }
+        // 픽셀에 맞춘 상자를 픽셀 단위로 끌어, 가장자리까지 새로 그린 것과 같다.
+        for (id, x, expected) in [
+            (red, [2.0, 4.0, 150.0, 152.0], [(1, 1, true), (0, 0, true), (0, 2, true), (0, 0, true)]),
+            (blue, [2.0, 4.0, 60.0, 62.0], [(1, 0, false); 4]),
+        ] {
+            let mut r = vectorcraft_render::Renderer::new();
+            let mut kept = None;
+            render_job(&mut r, &mut kept, &pan_job(&std::sync::Arc::new(doc.clone()), &key, (0.0, 0.0)));
+            for (k, x) in (1u64..).zip(x) {
+                let job = drag_job(&moved_in(&doc, &[id], (x, 0.0)), &key, key.revision + k, (0.0, 0.0));
+                let (whole, layers, reused, off) = drag_step(&mut r, &mut kept, &job, &[id]);
+                assert_eq!((whole, layers, reused), expected[k as usize - 1], "frame {k} of {id:?}");
+                assert_matches_a_fresh_render(off, &format!("frame {k} of {id:?}"));
+            }
         }
     });
 }

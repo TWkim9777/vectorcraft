@@ -190,11 +190,27 @@ struct DragLayers {
     /// edges.
     art: [i64; 4],
     /// The box of each object drawn after the first object that moves, which does not move itself,
-    /// in device pixels: where the objects that move show under one, the frame renders whole.
+    /// in device pixels, but those in `above_plain`: where the objects that move show under one, the
+    /// frame renders whole.
     above: Vec<[i64; 4]>,
+    /// 한국어판: `above` 가운데 따로 그려 끄는 그림 위에 얹을 수 있는 것의 상자([`vectorcraft_render::DrawnAround::plain`]).
+    /// 끄는 그림이 이 밑으로 지나가면 `front`를 얹는다.
+    above_plain: Vec<[i64; 4]>,
+    /// 한국어판: 움직이는 물체보다 나중에 그리는 물체만 그린 화면 크기의 그림. 처음 필요할 때 한 번 그린다.
+    front: Front,
     /// None until a frame shows the objects that move with none of `above` over them, in a part of
     /// the frame small enough to keep ([`drag_part`]).
     pixels: Option<DragPixels>,
+}
+
+/// 한국어판: [`DragLayers`]의 맨 위 그림.
+enum Front {
+    /// 아직 그리지 않았다.
+    Unmade,
+    /// 맨 위 물체만 그린 그림(`over`)과, 움직이는 물체도 맨 위 물체도 뺀 그림(`under`). 한 픽셀이 한 워드.
+    Made { over: Vec<u32>, under: Vec<u32> },
+    /// 따로 그릴 수 없다: 겹치는 프레임은 통째로 그린다.
+    Whole,
 }
 
 /// The rendered pixels of [`DragLayers`].
@@ -219,6 +235,8 @@ enum Past {
     /// and the objects are out of view or have no part of the frame ([`drag_part`]): the frame
     /// renders whole.
     Whole,
+    /// 한국어판: 끄는 그림이 다른 물체 밑으로 지나가는데 [`DragLayers::front`]를 아직 그리지 않았다.
+    Front,
 }
 
 impl DragLayers {
@@ -254,8 +272,17 @@ impl DragLayers {
         if !(at[0] <= shown[0] && at[1] <= shown[1] && shown[2] <= at[2] && shown[3] <= at[3]) {
             return Err(Past::Edge);
         }
+        let front = if self.above_plain.iter().any(|&b| overlap(b, shown).is_some()) {
+            match &self.front {
+                Front::Unmade => return Err(Past::Front),
+                Front::Whole => return Err(Past::Whole),
+                Front::Made { over, under } => Some((over.as_slice(), under.as_slice())),
+            }
+        } else {
+            None
+        };
         let mut words = pixels.back.clone();
-        draw_over(&mut words, self.w, &pixels.layer, at, shown);
+        draw_over(&mut words, self.w, &pixels.layer, front, at, shown);
         Ok(words)
     }
 }
@@ -280,13 +307,25 @@ fn device_box(view: Affine, rect: Rect) -> Option<[i64; 4]> {
 
 /// Draw the part `shown` of `layer`, which holds the part `at` of a frame `w` pixels wide, over the
 /// same part of `words`, that frame: each pixel premultiplied, the layer's over the frame's.
-fn draw_over(words: &mut [u32], w: u32, layer: &[u32], at: [i64; 4], shown: [i64; 4]) {
+/// 한국어판: `front`(화면 크기의 맨 위 그림과, 그것을 뺀 바탕)가 있으면 `layer`가 그린 픽셀을 그 바탕, `layer`, 맨 위
+/// 그림 순서로 다시 쌓는다.
+fn draw_over(words: &mut [u32], w: u32, layer: &[u32], front: Option<(&[u32], &[u32])>, at: [i64; 4], shown: [i64; 4]) {
     let (stride, row, n) = (w as usize, (at[2] - at[0]) as usize, (shown[2] - shown[0]) as usize);
     for y in shown[1]..shown[3] {
         let from = (y - at[1]) as usize * row + (shown[0] - at[0]) as usize;
         let to = y as usize * stride + shown[0] as usize;
-        for (d, s) in words[to..to + n].iter_mut().zip(&layer[from..from + n]) {
-            *d = over(*s, *d);
+        let row = words[to..to + n].iter_mut().zip(&layer[from..from + n]);
+        match front.and_then(|(f, u)| f.get(to..to + n).zip(u.get(to..to + n))) {
+            Some((front, under)) => {
+                for (((d, s), f), u) in row.zip(front).zip(under).filter(|(((_, s), _), _)| **s != 0) {
+                    *d = over(*f, over(*s, *u));
+                }
+            }
+            None => {
+                for (d, s) in row {
+                    *d = over(*s, *d);
+                }
+            }
         }
     }
 }
@@ -362,7 +401,7 @@ fn drag_frame(
         return None;
     }
     let tried = match drag.take() {
-        Some(Drag::Layers(layers)) => {
+        Some(Drag::Layers(mut layers)) => {
             let moved = if std::sync::Arc::ptr_eq(&layers.doc, &job.doc) {
                 Some(Vec2::ZERO)
             } else {
@@ -370,12 +409,19 @@ fn drag_frame(
             };
             if let Some(by) = moved {
                 if layers.shows(job) {
-                    match layers.frame(by) {
+                    let made = match layers.frame(by) {
+                        Err(Past::Front) => {
+                            layers.front = drag_front(r, job, &layers.moved);
+                            layers.frame(by)
+                        }
+                        made => made,
+                    };
+                    match made {
                         Ok(words) => {
                             *drag = Some(Drag::Layers(layers));
                             return Some(words);
                         }
-                        Err(Past::Whole) => {
+                        Err(Past::Whole | Past::Front) => {
                             *drag = Some(Drag::Layers(layers));
                             return None;
                         }
@@ -429,13 +475,17 @@ fn drag_layers(
     let layout_inputs = vectorcraft_text::layout_inputs();
     let around = r.drawn_around(&job.doc, &moved, &job.opts, px);
     let art = around.art.filter(|_| !around.stacked).and_then(|a| device_box(view, a));
-    let above = around.above.into_iter().map(|b| device_box(view, b)).collect::<Option<Vec<_>>>();
-    let (Some(art), Some(above)) = (art, above) else {
+    let boxes = |plain: bool| {
+        let of = around.above.iter().zip(&around.plain).filter(|(_, p)| **p == plain);
+        of.map(|(b, _)| device_box(view, *b)).collect::<Option<Vec<_>>>()
+    };
+    let (Some(art), Some(above), Some(above_plain)) = (art, boxes(false), boxes(true)) else {
         *drag = Some(Drag::Whole(moved.ids, Box::new(job.key.clone())));
         return None;
     };
     let (key, opts) = (job.key.clone(), job.opts.clone());
-    let mut layers = DragLayers { doc: job.doc.clone(), moved, layout_inputs, key, opts, view, w, h, art, above, pixels: None };
+    let mut layers =
+        DragLayers { doc: job.doc.clone(), moved, layout_inputs, key, opts, view, w, h, art, above, above_plain, front: Front::Unmade, pixels: None };
     if matches!(layers.frame(Vec2::ZERO), Err(Past::Whole)) {
         *drag = Some(Drag::Layers(Box::new(layers)));
         return None;
@@ -449,7 +499,12 @@ fn drag_layers(
         }
     };
     layers.pixels = Some(pixels);
-    let words = layers.frame(Vec2::ZERO).ok();
+    let mut words = layers.frame(Vec2::ZERO);
+    if matches!(words, Err(Past::Front)) {
+        layers.front = drag_front(r, job, &layers.moved);
+        words = layers.frame(Vec2::ZERO);
+    }
+    let words = words.ok();
     *drag = Some(Drag::Layers(Box::new(layers)));
     words
 }
@@ -475,6 +530,30 @@ fn most_layer_bytes() -> usize {
 #[cfg(test)]
 fn most_layer_bytes() -> usize {
     TEST_LAYER_BYTES.get()
+}
+
+/// 한국어판: `job`의 문서에서 움직이는 물체보다 나중에 그리는 물체만 그린 그림과, 그것도 움직이는 물체도 뺀 그림을 화면
+/// 크기로 그린다([`DragLayers::front`]). 메모리를 너무 쓰거나 나중으로 미룬 그림이 있으면 [`Front::Whole`].
+fn drag_front(r: &vectorcraft_render::Renderer, job: &crate::render_worker::Job, moved: &vectorcraft_render::Moved) -> Front {
+    if (job.w as usize).saturating_mul(job.h as usize).saturating_mul(8) > 2 * most_layer_bytes() {
+        return Front::Whole;
+    }
+    let draw = |hidden: std::collections::HashSet<vectorcraft_doc::NodeId>| {
+        let hidden = job.opts.hidden.union(&hidden).copied().collect();
+        let opts = vectorcraft_render::RenderOptions { hidden, ..job.opts.clone() };
+        let mut alone = vectorcraft_render::Renderer::new();
+        alone.threads = r.threads;
+        #[cfg(test)]
+        counted(&LAYER_RENDERS);
+        let img = alone.render_words(&job.doc, job.w, job.h, job.view, &opts);
+        let t = alone.stats;
+        let clean = t.moved == 0 && t.previewed == 0 && t.stacks_deferred == 0 && t.contour_fallbacks == 0;
+        (clean && (img.width, img.height) == (job.w, job.h)).then_some(img.pixels)
+    };
+    match (draw(moved.up_to_last(&job.doc)), draw(moved.and_past_last(&job.doc))) {
+        (Some(over), Some(under)) => Front::Made { over, under },
+        _ => Front::Whole,
+    }
 }
 
 enum DragPixelsError {
