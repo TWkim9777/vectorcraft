@@ -1274,11 +1274,22 @@ fn stored_brush(doc: &Document, name: &str) -> Option<Brush> {
     None
 }
 
+thread_local! {
+    /// 한국어판: 마지막으로 읽은 저장 값과 그 브러시들. 목록 하나를 읽는 데 수십 ms가 들고 메뉴는 문서가 바뀔 때마다 여러 번 묻는다.
+    /// `Shared`는 바뀌면 새 값이 되므로 같은 값이면 브러시도 같다.
+    static LAST_READ: std::cell::RefCell<Option<(vectorcraft_doc::Shared<serde_json::Map<String, serde_json::Value>>, Vec<Brush>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn stored_library(doc: &Document) -> Vec<Brush> {
-    match doc.unknown.get(DOC_KEY) {
-        Some(v) => parse_library(v),
-        None => defaults().to_vec(),
-    }
+    let Some(v) = doc.unknown.get(DOC_KEY) else { return defaults().to_vec() };
+    let last = LAST_READ
+        .with_borrow(|last| last.as_ref().filter(|(of, _)| vectorcraft_doc::Shared::ptr_eq(of, &doc.unknown)).map(|(_, brushes)| brushes.clone()));
+    last.unwrap_or_else(|| {
+        let brushes = parse_library(v);
+        LAST_READ.set(Some((doc.unknown.clone(), brushes.clone())));
+        brushes
+    })
 }
 
 /// Parse a stored library value (malformed entries are skipped, values kept within their

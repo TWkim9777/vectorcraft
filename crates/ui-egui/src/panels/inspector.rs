@@ -3,8 +3,10 @@
 //! - 모든 안내 문구는 배경 대비 4.5:1 이상의 고대비 색상으로 그리고, 부연 설명은 ⓘ 아이콘 호버 툴팁에 담는다.
 
 use craft::behavior::Mixed;
-use craft::ui::contract::{Bind, Entry, Show as _};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, Sizing};
 use craft::ui::pickers::Select;
+use craft::ui::style::TypeRole;
+use craft::ui::text::{NumberField, TextField};
 use craft_geom::{Point, Rect};
 use egui::{Color32, RichText, Ui};
 use serde_json::json;
@@ -20,6 +22,7 @@ use crate::VectorcraftApp;
 
 mod edit;
 mod outline;
+mod reading;
 
 pub const ID: &str = "inspector";
 
@@ -413,7 +416,12 @@ pub(crate) fn open_outline_text(app: &mut VectorcraftApp) {
     }
 }
 
+/// 문서 정보와 탭 단추까지 통째로 스크롤한다: 패널이 낮으면 탭 아래로는 몇 줄밖에 남지 않고, 탭 위에서 굴린 휠도 들어야 한다.
 pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| body(app, ui));
+}
+
+fn body(app: &mut VectorcraftApp, ui: &mut Ui) {
     let (fg, sub, red) = high_contrast_colors(ui);
     let Some(st) = app.session.active() else {
         ui.label(RichText::new("열린 문서가 없습니다. .ai 또는 .pdf 파일을 열어 주세요.").color(fg));
@@ -470,13 +478,13 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
     app.ui.inspector.tab = tab;
     ui.separator();
 
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match tab {
+    match tab {
         Tab::Selection => selection_tab(ui, &snap, &sel, min_pt),
         Tab::SmallText => action = small_text_tab(app, ui, &snap, min_pt),
         Tab::Compare => action = compare_tab(app, ui, &snap, uid),
         Tab::Barcode => barcode_tab(app, ui, &snap),
         Tab::Edit => edit::show(app, ui, &snap),
-    });
+    }
 
     match action {
         Some(Action::Focus { node_id, bounds_pt }) => focus_on_canvas(app, node_id, bounds_pt),
@@ -487,6 +495,19 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         }
         None => {}
     }
+}
+
+/// 여러 줄을 치는 넓은 입력칸. egui의 `TextEdit`는 이 프로그램이 글 쓰는 칸으로 알아보지 못해 Ctrl+A·C·V와 글쇠를 캔버스 단축키로
+/// 가로채므로, 다른 패널과 같은 `TextField`를 쓴다. 글이 길면 칸이 길어지고 패널이 스크롤한다.
+fn wide_field<'a>(label: &'static str, text: &'a mut String, rows: usize) -> TextField<'a> {
+    TextField::new(label, Bind::bound(text))
+        .role(TypeRole::BodyLarge)
+        .lines(rows)
+        .wraps()
+        .max_lines(400)
+        .limit(None)
+        .escape_keeps()
+        .sizing(Sizing::FillWidth)
 }
 
 /// 예상 pt를 보여 주는 고른 영역의 짧은 변 상한(mm): 이보다 크면 글자 한 줄이 아니라 그림·라벨 전체를 고른 것.
@@ -635,32 +656,21 @@ fn small_text_tab(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot
         "정한 기준(처음 값 6pt, 바꾸면 자동 저장)보다 작은 살아 있는 글자를 모두 찾아 주며, 항목을 누르면 그 글자로 화면이 이동합니다.",
     );
     let mut action = None;
-    // 기준 크기: 끌어서 바꾸는 칸 대신 숫자를 지우고 바로 칠 수 있는 입력칸 + −/+ 버튼.
-    let fmt_pt = |x: f64| if (x - x.round()).abs() < 1e-9 { format!("{x:.0}") } else { format!("{x:.1}") };
-    let tid = egui::Id::unique("vectorcraft-inspector-min-pt-text");
-    let mut text = ui.data(|d| d.get_temp::<String>(tid)).unwrap_or_else(|| fmt_pt(min_pt));
+    // 기준 크기: 숫자를 지우고 바로 치거나 −/+로 바꾼다.
     ui.horizontal(|ui| {
         ui.label(RichText::new(KoStrings::SMALL_TEXT_LIMIT_LABEL).color(fg));
         if ui.small_button("−").on_hover_text("0.5 pt 줄이기").clicked() {
             action = Some(Action::SetMin((min_pt - 0.5).max(1.0)));
-            ui.data_mut(|d| d.remove::<String>(tid));
         }
-        let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(42.0));
+        let field = NumberField::new(KoStrings::SMALL_TEXT_LIMIT_LABEL, Bind::given(Some(min_pt))).range(1.0..=200.0).commit_decimals(1);
+        if let Some(Some(x)) = field.show(ui).edit.events.landed()
+            && (x - min_pt).abs() > 1e-9
+        {
+            action = Some(Action::SetMin(*x));
+        }
         ui.label(RichText::new("pt").color(fg));
         if ui.small_button("+").on_hover_text("0.5 pt 늘리기").clicked() {
             action = Some(Action::SetMin((min_pt + 0.5).min(200.0)));
-            ui.data_mut(|d| d.remove::<String>(tid));
-        } else if r.has_focus() {
-            if r.changed()
-                && let Ok(x) = text.trim().replace(',', ".").parse::<f64>()
-                && (1.0..=200.0).contains(&x)
-                && (x - min_pt).abs() > 1e-9
-            {
-                action = Some(Action::SetMin(x));
-            }
-            ui.data_mut(|d| d.insert_temp(tid, text.clone()));
-        } else {
-            ui.data_mut(|d| d.remove::<String>(tid));
         }
     });
     let mut include_outlined = app.ui.inspector.include_outlined_estimate;

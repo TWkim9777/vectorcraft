@@ -491,9 +491,11 @@ fn backdrop_resources_changed(old: &Document, doc: &Document) -> bool {
         || old.symbols.len() != doc.symbols.len()
         || old.symbols.iter().zip(&doc.symbols).any(|(a, b)| a.name != b.name || !Arc::ptr_eq(&a.art, &b.art))
         || old.images != doc.images
-        || old.unknown.get(vectorcraft_doc::SYMBOL_NINE_SLICE) != doc.unknown.get(vectorcraft_doc::SYMBOL_NINE_SLICE)
-        || old.unknown.get(vectorcraft_doc::SYMBOL_SIZES) != doc.unknown.get(vectorcraft_doc::SYMBOL_SIZES)
-        || old.unknown.get(vectorcraft_brush::DOC_KEY) != doc.unknown.get(vectorcraft_brush::DOC_KEY)
+        // 한국어판: 바뀌지 않은 값은 같은 것을 함께 쓴다. 브러시 목록을 끌기 한 번 움직일 때마다 글자 하나하나 견주지 않는다.
+        || (!Shared::ptr_eq(&old.unknown, &doc.unknown)
+            && [vectorcraft_doc::SYMBOL_NINE_SLICE, vectorcraft_doc::SYMBOL_SIZES, vectorcraft_brush::DOC_KEY]
+                .into_iter()
+                .any(|key| old.unknown.get(key) != doc.unknown.get(key)))
 }
 
 /// Refresh after an edit to a live Repeater boundary or a resource change, or after `inputs`

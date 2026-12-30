@@ -4,14 +4,17 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use egui::{FontId, RichText, TextStyle, Ui};
+use craft::ui::contract::{Bind, Props as _, Show as _, Sizing};
+use craft::ui::style::TypeRole;
+use craft::ui::text::TextField;
+use egui::{RichText, Ui};
 use serde_json::json;
 use vectorcraft_doc::{Node, NodeId, NodeKind};
 use vectorcraft_inspector::edit::{Fingerprint, FoundMatch, chars_outside, edited_path_as, find_matches, uncovered_chars, verify_saved};
 use vectorcraft_inspector::{ChangeLog, DocumentSnapshot, InspectableKind};
 
 use super::outline;
-use super::{high_contrast_colors, label_with_info, open_scratch, selected_node_ids, snapshot};
+use super::{high_contrast_colors, label_with_info, open_scratch, selected_node_ids, snapshot, wide_field};
 use crate::VectorcraftApp;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -167,10 +170,7 @@ fn selected_text_section(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentS
     }
     let Some((_, draft)) = state.draft.as_mut() else { return };
 
-    ui.scope(|ui| {
-        ui.style_mut().text_styles.insert(TextStyle::Body, FontId::proportional(15.5));
-        ui.add(egui::TextEdit::multiline(draft).desired_rows(3).desired_width(f32::INFINITY).text_color(fg));
-    });
+    wide_field("고칠 글자", draft, 3).id_salt(node_id).show(ui);
 
     let changed = *draft != content;
     let draft_text = draft.clone();
@@ -247,17 +247,12 @@ fn find_section(app: &mut VectorcraftApp, ui: &mut Ui, snap: &DocumentSnapshot) 
     let (fg, _, _) = high_contrast_colors(ui);
     label_with_info(ui, "찾아 바꾸기", "파일 전체의 살아 있는 글자에서 원하는 단어를 한꺼번에 찾아 바꿉니다(윤곽선 제외).");
     let state = &mut app.ui.inspector.edit;
-    ui.scope(|ui| {
-        ui.style_mut().text_styles.insert(TextStyle::Body, FontId::proportional(14.5));
+    for (label, text) in [("찾을 글자", &mut state.find), ("바꿀 글자", &mut state.replace)] {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("찾을 글자").color(fg));
-            ui.add(egui::TextEdit::singleline(&mut state.find).text_color(fg));
+            ui.label(RichText::new(label).color(fg));
+            TextField::new(label, Bind::bound(text)).role(TypeRole::BodyLarge).escape_keeps().sizing(Sizing::FillWidth).show(ui);
         });
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("바꿀 글자").color(fg));
-            ui.add(egui::TextEdit::singleline(&mut state.replace).text_color(fg));
-        });
-    });
+    }
     ui.checkbox(&mut state.case_sensitive, RichText::new("대소문자 구분").color(fg));
     let (query, case) = (state.find.clone(), state.case_sensitive);
     if ui.add_enabled(!query.is_empty(), egui::Button::new("모두 찾기")).clicked() {

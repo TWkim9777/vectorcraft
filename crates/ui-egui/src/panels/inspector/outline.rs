@@ -8,21 +8,24 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use craft::ui::contract::{Bind, Entry, Show as _};
 use craft::ui::pickers::Select;
+use craft::ui::primitives::{ColorRange, RangeInk};
 use craft_geom::Rect;
-use egui::{Color32, FontId, RichText, TextStyle, Ui};
+use egui::{Color32, RichText, Ui};
 use serde_json::json;
 use vectorcraft_doc::{Document, NodeId, NodeKind};
 use vectorcraft_engine::cmd::outline_text::{OutlineError, Outlines, WidthFit, text_lines};
 use vectorcraft_text::FontDb;
 
-use super::{high_contrast_colors, label_with_info, pointer_held, render_doc_region_rgba};
+use super::reading::{Mark, combine, keep_marks};
+use super::{high_contrast_colors, label_with_info, pointer_held, render_doc_region_rgba, wide_field};
 use crate::VectorcraftApp;
 use crate::services::{InkPicture, ReadLine, ReadTextError};
 
 /// 이보다 많은 조각을 고르면 글자가 아니라 라벨 전체를 고른 것으로 보고 읽지 않는다.
 const MAX_SHAPES: usize = 3000;
-/// 글자 인식에 넘기는 그림에서 글자 한 줄의 높이(픽셀)와, 그림 한 변의 상한.
-const READ_LINE_PX: f64 = 64.0;
+/// 글자 인식에 넘기는 그림에서 글자 한 줄의 높이(픽셀)와, 그림 한 변의 상한. 같은 글자도 크기에 따라 다르게 읽히므로 여러 크기로
+/// 읽어 견준다. 첫 크기가 기준이다.
+const READ_LINES_PX: [f64; 3] = [64.0, 44.0, 92.0];
 const READ_SIDE_PX: u32 = 5000;
 /// 미리 보기 그림 한 장의 최대 높이(화면 점).
 const PREVIEW_HEIGHT: f32 = 170.0;
@@ -39,6 +42,8 @@ pub struct State {
     /// 사용자가 더 돌린 각도: 0, 90, 180, 270.
     turn: u16,
     text: String,
+    /// 글자 인식이 고쳤거나 의심스러운 자리.
+    marks: Vec<Mark>,
     /// 사용자가 입력칸을 건드렸다: 늦게 끝난 글자 인식이 덮어쓰지 않는다.
     typed: bool,
     reading: Option<Reading>,
@@ -60,7 +65,7 @@ enum Note {
 }
 
 #[derive(Clone, Debug)]
-struct Reading(Arc<Mutex<Receiver<Result<String, ReadTextError>>>>);
+struct Reading(Arc<Mutex<Receiver<Result<(String, Vec<Mark>), ReadTextError>>>>);
 
 #[derive(Clone, PartialEq, Debug)]
 struct PreviewKey {
@@ -205,16 +210,27 @@ fn start_reading(app: &mut VectorcraftApp, ctx: &egui::Context) {
     let ctx = ctx.clone();
     let spawned = std::thread::Builder::new().name("vectorcraft-read-text".into()).spawn(move || {
         let region = read_region(&boxes);
-        let scale = std::cell::Cell::new(1.0);
-        let draw = |max: u32| {
-            let s = read_scale(&boxes, region, max.min(READ_SIDE_PX));
-            scale.set(s);
-            ink_picture(&doc, region, s)
+        let read_at = |line_px: f64| {
+            let scale = std::cell::Cell::new(1.0);
+            let draw = |max: u32| {
+                let s = read_scale(&boxes, region, line_px, max.min(READ_SIDE_PX));
+                scale.set(s);
+                ink_picture(&doc, region, s)
+            };
+            let found = vectorcraft_engine::guard::catch_panic(|| read_text(&draw)).unwrap_or_else(|e| Err(ReadTextError::Failed(e)));
+            found.map(|lines| {
+                let bands: Vec<(f64, f64)> =
+                    boxes.iter().map(|b| ((b.y0 - region.y0) * scale.get(), (b.y1 - region.y0) * scale.get())).collect();
+                join_lines(&bands, lines)
+            })
         };
-        let found = vectorcraft_engine::guard::catch_panic(|| read_text(&draw)).unwrap_or_else(|e| Err(ReadTextError::Failed(e)));
-        let text = found.map(|lines| {
-            let bands: Vec<(f64, f64)> = boxes.iter().map(|b| ((b.y0 - region.y0) * scale.get(), (b.y1 - region.y0) * scale.get())).collect();
-            join_lines(&bands, lines)
+        let [first, others @ ..] = READ_LINES_PX;
+        let text = read_at(first).map(|lines| {
+            // 견주어 볼 나머지 읽기는 실패해도 첫 읽기로 간다. 줄 수가 다르면 같은 줄끼리 견줄 수 없으므로 뺀다.
+            let rows = lines.len();
+            let mut readings = vec![lines];
+            readings.extend(others.iter().filter_map(|px| read_at(*px).ok()).filter(|l| l.len() == rows));
+            combine(&readings)
         });
         // 그사이 앱이 끝났으면 받을 곳이 없다.
         let _ = tx.send(text);
@@ -241,9 +257,10 @@ fn poll(app: &mut VectorcraftApp) {
         return;
     }
     state.note = Some(match done {
-        Ok(text) if text.trim().is_empty() => Note::Nothing,
-        Ok(text) => {
+        Ok((text, _)) if text.trim().is_empty() => Note::Nothing,
+        Ok((text, marks)) => {
             state.text = text;
+            state.marks = marks;
             Note::Read
         }
         Err(ReadTextError::NoKorean) => Note::NoKorean,
@@ -252,20 +269,27 @@ fn poll(app: &mut VectorcraftApp) {
 }
 
 fn text_field(app: &mut VectorcraftApp, ui: &mut Ui, outlines: &Outlines) {
-    let (fg, sub, red) = high_contrast_colors(ui);
+    let (_, sub, red) = high_contrast_colors(ui);
     let can_read = app.services.read_text.is_some();
     let state = &mut app.ui.inspector.edit.outline;
     let rows = outlines.line_count().clamp(1, 6);
-    let edited = ui
-        .scope(|ui| {
-            ui.style_mut().text_styles.insert(TextStyle::Body, FontId::proportional(15.5));
-            let hint =
-                if rows > 1 { format!("보이는 글자를 {rows}줄로 입력하세요") } else { "보이는 글자를 입력하세요".into() };
-            ui.add(egui::TextEdit::multiline(&mut state.text).hint_text(hint).desired_rows(rows).desired_width(f32::INFINITY).text_color(fg))
-                .changed()
-        })
-        .inner;
-    state.typed |= edited;
+    let hint = if rows > 1 { format!("보이는 글자를 {rows}줄로 입력하세요") } else { "보이는 글자를 입력하세요".into() };
+    let before = state.text.clone();
+    let inks: Vec<ColorRange> =
+        state.marks.iter().map(|m| ColorRange::new(m.range.clone(), if m.was.is_some() { RangeInk::Warn } else { RangeInk::Bad })).collect();
+    let shown = before.clone();
+    wide_field("윤곽선에서 읽은 글자", &mut state.text, rows)
+        .edit_target(state.picked.clone())
+        .placeholder(hint)
+        // 한 번 치면 그 글에 맞춘 색은 다음 화면에 다시 맞춘다.
+        .color_ranges(move |text| if text == shown { inks.clone() } else { Vec::new() })
+        .show(ui);
+    if state.text != before {
+        state.typed = true;
+        keep_marks(&mut state.marks, &before, &state.text);
+        ui.ctx().request_repaint();
+    }
+    marks_line(ui, &state.text, &state.marks);
     let mut again = false;
     let mut turned = false;
     ui.horizontal_wrapped(|ui| {
@@ -300,11 +324,37 @@ fn text_field(app: &mut VectorcraftApp, ui: &mut Ui, outlines: &Outlines) {
     if again || (turned && !state.typed && can_read) {
         state.typed = false;
         state.text.clear();
+        state.marks.clear();
         if turned {
             refresh(app, ui.ctx());
         }
         start_reading(app, ui.ctx());
     }
+}
+
+/// 고친 글자와 의심스러운 글자가 몇 곳인지 한 줄로 알리고, 하나하나는 ⓘ에 올리면 보인다.
+fn marks_line(ui: &mut Ui, text: &str, marks: &[Mark]) {
+    if marks.is_empty() {
+        return;
+    }
+    let (_, sub, red) = high_contrast_colors(ui);
+    let fixed = marks.iter().filter(|m| m.was.is_some()).count();
+    let list = marks
+        .iter()
+        .filter_map(|m| {
+            let now = text.get(m.range.clone())?;
+            Some(match (&m.was, m.like) {
+                (Some(was), _) => format!("고침: {was} → {now}"),
+                (None, Some(like)) => format!("의심: {now} (혹시 {like}?)"),
+                (None, None) => format!("의심: {now}"),
+            })
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(format!("고친 글자 {fixed}곳(주황), 의심 글자 {}곳(빨강)", marks.len() - fixed)).color(red).strong());
+        ui.label(RichText::new("ⓘ").color(sub)).on_hover_text(list);
+    });
 }
 
 /// 글꼴과 굵기. 고르면 다음에도 쓰도록 환경 설정에 남긴다. PC에 쓸 글꼴이 하나도 없으면 None.
@@ -500,9 +550,9 @@ fn line_height(boxes: &[Rect]) -> f64 {
     boxes.iter().map(Rect::height).fold(0.0, f64::max).max(1e-3)
 }
 
-/// 문서 1pt가 그림 몇 픽셀인지: 한 줄이 [`READ_LINE_PX`]가 되게 하되 그림이 `max`를 넘지 않게.
-fn read_scale(boxes: &[Rect], region: Rect, max: u32) -> f64 {
-    (READ_LINE_PX / line_height(boxes)).min(f64::from(max.max(64) - 2) / region.width().max(region.height()).max(1e-6))
+/// 문서 1pt가 그림 몇 픽셀인지: 한 줄이 `line_px` 픽셀이 되게 하되 그림이 `max`를 넘지 않게.
+fn read_scale(boxes: &[Rect], region: Rect, line_px: f64, max: u32) -> f64 {
+    (line_px / line_height(boxes)).min(f64::from(max.max(64) - 2) / region.width().max(region.height()).max(1e-6))
 }
 
 fn ink_picture(doc: &Document, region: Rect, scale: f64) -> Option<InkPicture> {
@@ -512,8 +562,8 @@ fn ink_picture(doc: &Document, region: Rect, scale: f64) -> Option<InkPicture> {
 }
 
 /// 글자 인식이 준 줄들을 윤곽선의 줄(`bands`: 위·아래 픽셀)에 맞춰 잇는다. 글자 인식은 낱말 사이가 넓으면 한 줄을 둘로 나누므로,
-/// 세로로 같은 줄에 놓인 것은 왼쪽부터 빈칸으로 붙인다.
-fn join_lines(bands: &[(f64, f64)], lines: Vec<ReadLine>) -> String {
+/// 세로로 같은 줄에 놓인 것은 왼쪽부터 빈칸으로 붙인다. 윤곽선의 줄마다 하나씩 돌려주고, 읽지 못한 줄은 빈 글이다.
+fn join_lines(bands: &[(f64, f64)], lines: Vec<ReadLine>) -> Vec<String> {
     let mut rows: Vec<Vec<ReadLine>> = vec![Vec::new(); bands.len().max(1)];
     let single = bands.len() <= 1;
     for l in lines {
@@ -533,9 +583,7 @@ fn join_lines(bands: &[(f64, f64)], lines: Vec<ReadLine>) -> String {
             row.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
             row.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ")
         })
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
 }
 
 /// 세로로 절반 넘게 겹치는 것끼리 한 줄로 묶는다, 위에서 아래로.
